@@ -1,0 +1,27 @@
+# Build artifacts
+lane/zh_lane
+lane/*.o
+*.class
+*.dex
+*.apk
+*.aab
+
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+
+# Python
+__pycache__/
+*.pyc
+
+# Editor / OS
+.DS_Store
+*.swp
+
+# Runtime state
+*.log
+*.pid

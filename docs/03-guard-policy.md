@@ -1,0 +1,82 @@
+# ZH Code guard policy
+
+The guard exists because the free tier is metered per egress IPv6 `/64`. A new
+address is valuable but scarce: every hop costs a WARP registration, and
+Cloudflare rate-limits registrations per source. The policy therefore treats
+rotation as a bounded, measured action.
+
+Executable spec: `guard/zh_guard.py` (tests: `python3 guard/tests/test_guard.py`).
+Kotlin mirror: `app/src/main/java/dev/zhcode/app/guard/Wall.kt`.
+
+## 1. Wall types
+
+| Kind | Example trigger | Address-scoped? | Response |
+|---|---|---|---|
+| `FREE` | `FreeUsageLimitError`, "Free usage limit reached." | yes | hop (max 2), then pause |
+| `GO` | `GoUsageLimitError` | no | pause / switch model |
+| `BUDGET` | "You've reached the spend limit for this model." | no | switch model (per-model flag) |
+| `WORKSPACE` | "Workspace usage limit reached." | no | pause until reset |
+| `RATE` | "rate limit" | no | back off, wait |
+| `CHATGPT` | ChatGPT-specific limit | no | pause |
+| `OTHER` | "requires more credits", generic quota text | no | pause |
+
+A `FREE` wall with a stated `retryAfter` ≥ 10 minutes is **account-wide**:
+the provider is signalling an account-level allowance, not just this address.
+
+## 2. Decision flow for a wall at time `now`
+
+```
+if paused(now):                    WAIT  until pause_until
+if FREE and account_wide:
+    if free_hops_spent >= 2:       PAUSE min(account_reset, now + ladder[rungs])
+    if cooldown not elapsed:       WAIT
+    free_hops_spent += 1           HOP   ("trying fresh address N of 2")
+if FREE (address-scoped):
+    if free_hops_spent >= 2:       PAUSE now + ladder[rungs]
+    if cooldown not elapsed:       WAIT
+    free_hops_spent += 1           HOP   ("hopping N of 2")
+else (not address-scoped):         PAUSE (no reset time; rotation does not help)
+```
+
+All decisions return a human-readable reason so the UI can display it.
+
+## 3. Constants
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `COOLDOWN_MS` | 75 s | minimum spacing between hops |
+| `ROTATION_RETRY_MS` | 120 s | wait after a failed hop |
+| `BACKOFF_MS` | 120 s | wait after 5 failed hops |
+| `FAILED_HOPS_MAX` | 5 | failure streak before backoff |
+| `FREE_WALL_HOPS_MAX` | 2 | address hops per free-limit window |
+| `FREE_WALL_REBUILDS_MAX` | 2 | rebuild attempts per window |
+| `FREE_WALL_LADDER_MS` | 15 s, 60 s, 120 s, 180 s, 300 s | escalating pauses once hops are spent |
+| `FREE_WALL_PAUSE_CAP_MS` | 5 min | cap on a single ladder pause |
+| `FREE_LIMIT_MAX_WAIT_MS` | 3 h | cap on a stated free-limit retry |
+| `ACCOUNT_WIDE_RETRY_MS` | 10 min | retry threshold that marks account-wide |
+| `HANDSHAKE_GRACE_MS` | 15 s | floor for stated retry and ladder start |
+| `REWALL_MS` | 180 s | re-wall window |
+
+## 4. Window reset
+
+- Without a stated retry-after, a free-limit window is assumed to reopen at
+  **00:00 UTC** (`ms_until_utc_midnight`, clamped to at least 60 s).
+- `GuardPolicy.on_new_free_window()` resets hop counts, rebuild counts, ladder
+  rung and pause state.
+- An actual successful request after a new address is proof; proof only
+  increments counters when the address really changed.
+
+## 5. Hop outcome
+
+- `on_hop_ok(now)`: clears the failure streak, records the time.
+- `on_hop_failed()`: increments the streak; at 5 consecutive failures the
+  policy backs off for 120 s.
+- The app's rotation engine (sibling module of this policy) will only count a
+  hop once egress proof shows traffic on the new `/64`.
+
+## 6. What the guard will never do
+
+- Rotate on `GO`, `BUDGET`, `WORKSPACE`, `RATE` or generic credit errors.
+- Hop more than twice for one free-limit window.
+- Report a made-up number: every displayed status is a measurement.
+- Kill a live request to rotate: rotations wait for idle.
