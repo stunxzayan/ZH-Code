@@ -19,6 +19,9 @@ data class LaneStatus(
     val paused: Boolean,
     val active: Long,
     val errors: Long,
+    val hostStage: String,
+    val downloadedBytes: Long,
+    val downloadTotal: Long,
 ) {
     companion object {
         fun parse(raw: String): LaneStatus? = runCatching {
@@ -33,6 +36,9 @@ data class LaneStatus(
                 paused = json.optBoolean("paused", false),
                 active = json.optLong("active", 0L),
                 errors = json.optLong("errors", 0L),
+                hostStage = json.optString("host_stage", ""),
+                downloadedBytes = json.optLong("downloaded_bytes", 0L),
+                downloadTotal = json.optLong("download_total", 0L),
             )
         }.getOrNull()
     }

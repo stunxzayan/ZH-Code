@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 @Composable
 fun EngineWebView(
     token: String,
+    connectUrl: String,
     visible: Boolean,
     modifier: Modifier,
     chooseFile: (WebChromeClient.FileChooserParams, ValueCallback<Array<Uri>>) -> Unit,
@@ -85,7 +86,7 @@ fun EngineWebView(
                 if (EngineEndpoint.isLocal(url)) onDownload(url, mime ?: "application/octet-stream")
                 else onMessage("Use Sessions backup in Setup to export conversations.")
             }
-            if (saved.isEmpty || restoreState(saved) == null) loadUrl(EngineEndpoint.ORIGIN)
+            if (saved.isEmpty || restoreState(saved) == null) loadUrl(connectUrl)
         }
     }
     BackHandler(enabled = visible && canGoBack) { web.goBack() }

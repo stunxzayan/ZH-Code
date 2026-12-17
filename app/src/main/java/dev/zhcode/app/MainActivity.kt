@@ -51,6 +51,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
     val watching by GuardService.running.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(2) }
     var chatOpened by rememberSaveable { mutableStateOf(false) }
+    var exportId by rememberSaveable { mutableStateOf<String?>(null) }
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data))
@@ -64,6 +65,12 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
     val vpnPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) model.connectTunnel() else model.message("VPN permission was declined; the route was not changed.")
     }
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val id = exportId
+        if (uri != null && id != null) model.exportSession(id, uri)
+        exportId = null
+    }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { model.importSession(it) } }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) { if (state.message.isNotBlank()) snackbar.showSnackbar(state.message) }
     DisposableEffect(Unit) { onDispose { fileCallback?.onReceiveValue(null) } }
@@ -84,7 +91,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                 listOf("Chat", "Guard", "Setup").forEachIndexed { index, title ->
                     NavigationBarItem(selected = tab == index, onClick = {
                         tab = index
-                        if (index == 0 && state.engine == EngineHealth.READY) chatOpened = true
+                        if (index == 0 && state.engine == EngineHealth.READY && !chatOpened && !state.busy) model.openWorkbench()
                     }, icon = { Text(listOf("◇", "◎", "☷")[index]) }, label = { Text(title) })
                 }
             }
@@ -92,7 +99,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
             if (chatOpened) {
-                EngineWebView(model.token, tab == 0, Modifier.fillMaxSize(),
+                EngineWebView(model.token, state.browserUrl ?: "http://127.0.0.1:4097", tab == 0, Modifier.fillMaxSize(),
                     chooseFile = { params, callback ->
                         fileCallback?.onReceiveValue(null)
                         fileCallback = callback
@@ -105,7 +112,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                 Panel {
                     Text("Your coding workbench", style = MaterialTheme.typography.headlineSmall)
                     Text("Chat, tools, projects, providers, extensions and terminals are served by your local engine.")
-                    if (state.engine == EngineHealth.READY) Button(onClick = { chatOpened = true }) { Text("Open workbench") }
+                    if (state.engine == EngineHealth.READY) Button(onClick = model::openWorkbench, enabled = !state.busy) { Text("Open workbench") }
                     else Button(onClick = { tab = 2 }) { Text("Finish setup") }
                 }
             }
@@ -175,12 +182,31 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                 }
                 InfoCard("3 · Local engine") {
                     Text(state.engine.label)
+                    state.lane?.hostStage?.takeIf { it.isNotBlank() }?.let { stage ->
+                        Text("Host: ${stage.replace('_', ' ')}")
+                        if ((state.lane?.downloadTotal ?: 0) > 0) {
+                            Text("${(state.lane?.downloadedBytes ?: 0) / 1_000_000} / ${(state.lane?.downloadTotal ?: 0) / 1_000_000} MB")
+                        }
+                    }
                     Text("Setup builds the ZH lane and installs the verified engine. First setup can take several minutes.")
                     Button(onClick = model::installHost, enabled = state.termuxInstalled && state.relayAllowed && !state.busy) { Text("Install / repair host") }
                     OutlinedButton(onClick = model::startHost, enabled = state.termuxInstalled && state.relayAllowed && !state.busy) { Text("Start installed host") }
                     Text("Diagnostics: engine 127.0.0.1:4097 · lane 127.0.0.1:41989. Detailed stages and logs are in Termux at ~/.zh/status and ~/.zh/serve.log.", style = MaterialTheme.typography.bodySmall)
                 }
-                if (state.engine == EngineHealth.READY) Button(onClick = { chatOpened = true; tab = 0 }) { Text("Start coding") }
+                if (state.engine == EngineHealth.READY) Button(onClick = { tab = 0; model.openWorkbench() }, enabled = !state.busy) { Text("Start coding") }
+                InfoCard("Sessions backup") {
+                    Text("Export or import one session as JSON (up to 32 MB). Backups contain conversation text. Import parents before child sessions.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { model.sessions() }, enabled = state.engine == EngineHealth.READY && !state.busy) { Text("List sessions") }
+                        OutlinedButton(onClick = { importPicker.launch(arrayOf("application/json", "text/plain")) }, enabled = state.engine == EngineHealth.READY && !state.busy) { Text("Import") }
+                    }
+                    state.sessions.forEach { session ->
+                        OutlinedButton(onClick = { exportId = session.id; exportPicker.launch("ZH-${session.id}.json") }, enabled = !state.busy) {
+                            Text(session.title, maxLines = 2)
+                        }
+                    }
+                    if (state.nextSessionPage != null) TextButton(onClick = { model.sessions(next = true) }, enabled = !state.busy) { Text("Next page") }
+                }
                 if (state.message.isNotBlank()) InfoCard("Last operation") { Text(state.message) }
                 InfoCard("About") {
                     Text("ZH Code ${BuildConfig.VERSION_NAME} · OpenCode engine 2.4.1")
@@ -190,6 +216,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
             }
         }
     }
+    LaunchedEffect(state.browserUrl) { if (state.browserUrl != null) chatOpened = true }
 }
 
 @Composable

@@ -99,6 +99,21 @@ class LaneTests(unittest.TestCase):
         self.assertFalse(status["tunnel_verified"])
         self.assertEqual(status["capacity"], 64)
 
+    def test_host_progress_only_reads_owned_downloads(self):
+        downloads = self.control / "downloads"
+        downloads.mkdir(exist_ok=True)
+        archive = downloads / "engine.part"
+        archive.write_bytes(b"x" * 20)
+        (self.control / "status").write_text(f"download|1|100|{archive}\n")
+        _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+        status = json.loads(body)
+        self.assertEqual(status["host_stage"], "download")
+        self.assertEqual(status["downloaded_bytes"], 20)
+        self.assertEqual(status["download_total"], 100)
+        (self.control / "status").write_text("download|1|100|/etc/passwd\n")
+        _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+        self.assertEqual(json.loads(body)["downloaded_bytes"], 0)
+
     def test_duplex_and_half_close(self):
         with self.tunnel() as sock:
             payload = bytes(range(256)) * 1024

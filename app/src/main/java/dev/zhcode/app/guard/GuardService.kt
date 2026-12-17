@@ -109,7 +109,8 @@ class GuardService : Service() {
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, GuardService::class.java))
+            val intent = Intent(context, GuardService::class.java)
+            context.stopService(intent)
         }
     }
 }

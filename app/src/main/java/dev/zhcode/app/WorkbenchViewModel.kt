@@ -10,6 +10,8 @@ import dev.zhcode.app.engine.DeviceIdentity
 import dev.zhcode.app.engine.EngineClient
 import dev.zhcode.app.engine.EngineHealth
 import dev.zhcode.app.engine.readBounded
+import dev.zhcode.app.engine.SessionSummary
+import dev.zhcode.app.engine.SessionTransfer
 import dev.zhcode.app.lane.LaneClient
 import dev.zhcode.app.lane.LaneStatus
 import dev.zhcode.app.termux.PayloadServer
@@ -35,6 +37,9 @@ data class WorkbenchState(
     val message: String = "",
     val hasTunnel: Boolean = false,
     val tunnel: TunnelSnapshot = TunnelSnapshot(),
+    val browserUrl: String? = null,
+    val sessions: List<SessionSummary> = emptyList(),
+    val nextSessionPage: String? = null,
 )
 
 class WorkbenchViewModel(application: Application) : AndroidViewModel(application) {
@@ -70,6 +75,38 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
     fun startHost() = action {
         check(TermuxRelay.startHost(app, token)) { "Termux refused the start command" }
         "Start requested. Waiting for the authenticated engine."
+    }
+
+    fun openWorkbench() = action {
+        val url = EngineClient.browserUrl(token)
+        mutable.update { it.copy(browserUrl = url) }
+        "Workbench connected."
+    }
+
+    fun sessions(next: Boolean = false) = action {
+        val page = SessionTransfer.list(token, if (next) state.value.nextSessionPage else null)
+        mutable.update { it.copy(sessions = page.sessions, nextSessionPage = page.next) }
+        if (page.sessions.isEmpty()) "No sessions found." else "Choose a session to export."
+    }
+
+    fun exportSession(id: String, uri: Uri) = action {
+        require(id.matches(Regex("ses[A-Za-z0-9_-]+")))
+        val response = EngineClient.request(token, "/api/experimental/session/$id/export", limit = SessionTransfer.MAX_BYTES)
+        val transcript = SessionTransfer.validate(response.toString()).toString().toByteArray()
+        withContext(Dispatchers.IO) {
+            app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(transcript) } ?: error("Could not write the backup file")
+        }
+        "Session exported. Store the backup somewhere private; it contains the conversation."
+    }
+
+    fun importSession(uri: Uri) = action {
+        val transcript = withContext(Dispatchers.IO) {
+            val text = app.contentResolver.openInputStream(uri)?.use { it.readBounded(SessionTransfer.MAX_BYTES).toString(Charsets.UTF_8) }
+                ?: error("Could not read the selected backup")
+            SessionTransfer.validate(text).toString().toByteArray()
+        }
+        EngineClient.request(token, "/api/experimental/session/import", "POST", transcript)
+        "Session imported. Existing sessions were kept."
     }
 
     fun control(command: String) = action {

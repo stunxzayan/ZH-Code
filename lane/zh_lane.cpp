@@ -32,6 +32,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <ifaddrs.h>
 #include <poll.h>
 #include <sstream>
 #include <string>
@@ -76,9 +77,9 @@ bool file_exists(const std::string& path) {
 std::string read_small(const std::string& path, size_t max_len = 512) {
     std::ifstream in(path);
     if (!in) return "";
-    std::string out;
-    std::getline(in, out);
-    if (out.size() > max_len) out.resize(max_len);
+    std::string out(max_len, '\0');
+    in.read(&out[0], static_cast<std::streamsize>(max_len));
+    out.resize(static_cast<size_t>(in.gcount()));
     return out;
 }
 
@@ -168,6 +169,20 @@ std::string status_body() {
     auto now = std::chrono::steady_clock::now();
     auto uptime = std::chrono::duration_cast<std::chrono::seconds>(now - g_started).count();
     std::ostringstream os;
+    // Stage paths are owned by the host. Return progress, never arbitrary file content.
+    std::istringstream stage(read_small(g_home + "/.zh/status", 1024));
+    std::string stage_name, epoch, total, progress_file;
+    std::getline(stage, stage_name, '|');
+    std::getline(stage, epoch, '|');
+    std::getline(stage, total, '|');
+    std::getline(stage, progress_file);
+    uint64_t downloaded = 0;
+    struct stat progress {};
+    if (progress_file.compare(0, (g_home + "/.zh/downloads/").size(), g_home + "/.zh/downloads/") == 0 &&
+        progress_file.find("/../") == std::string::npos && ::stat(progress_file.c_str(), &progress) == 0 && S_ISREG(progress.st_mode)) {
+        downloaded = static_cast<uint64_t>(progress.st_size);
+    }
+    const bool numeric_total = !total.empty() && total.size() < 16 && std::all_of(total.begin(), total.end(), [](unsigned char c) { return std::isdigit(c); });
     os << "{"
        << "\"ok\":true,"
        << "\"name\":\"zh_lane\","
@@ -177,6 +192,9 @@ std::string status_body() {
        << "\"tunnel_verified\":false,"
        << "\"active\":" << g_active.load() << ","
        << "\"capacity\":" << kMaxClients << ","
+       << "\"host_stage\":\"" << json_escape(stage_name) << "\","
+       << "\"downloaded_bytes\":" << downloaded << ","
+       << "\"download_total\":" << (numeric_total ? total : "0") << ","
        << "\"uptime_s\":" << uptime << ","
        << "\"connections\":" << g_connections.load() << ","
        << "\"bytes_up\":" << g_bytes_up.load() << ","
@@ -221,6 +239,25 @@ bool parse_authority(const std::string& target, std::string& host, std::string& 
 }
 
 int connect_target(const std::string& host, const std::string& port, bool ipv6_only, std::string& error) {
+    struct sockaddr_in6 tunnel_source {};
+    bool source_found = false;
+    if (ipv6_only) {
+        struct ifaddrs* interfaces = nullptr;
+        if (::getifaddrs(&interfaces) == 0) {
+            for (auto* item = interfaces; item; item = item->ifa_next) {
+                if (!item->ifa_addr || item->ifa_addr->sa_family != AF_INET6 || !item->ifa_name ||
+                    std::string(item->ifa_name).compare(0, 3, "tun") != 0) continue;
+                const auto* source = reinterpret_cast<struct sockaddr_in6*>(item->ifa_addr);
+                if (IN6_IS_ADDR_LINKLOCAL(&source->sin6_addr) || IN6_IS_ADDR_LOOPBACK(&source->sin6_addr)) continue;
+                tunnel_source = *source;
+                tunnel_source.sin6_port = 0;
+                source_found = true;
+                break;
+            }
+            ::freeifaddrs(interfaces);
+        }
+        if (!source_found) { error = "WARP IPv6 requires an available tunnel source address"; return -1; }
+    }
     struct addrinfo hints {};
     hints.ai_family = ipv6_only ? AF_INET6 : AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
@@ -238,6 +275,12 @@ int connect_target(const std::string& host, const std::string& port, bool ipv6_o
         if (remaining <= 0) { error = "connect deadline exceeded"; break; }
         int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) continue;
+        // A missing tunnel must never silently use the carrier's IPv6 address.
+        if (ipv6_only && ::bind(fd, reinterpret_cast<struct sockaddr*>(&tunnel_source), sizeof(tunnel_source)) != 0) {
+            error = "could not bind to the tunnel IPv6 source";
+            ::close(fd);
+            continue;
+        }
         int one = 1;
         ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         // Non-blocking connect with a bounded timeout.
@@ -293,7 +336,8 @@ void relay(int a, int b) {
         for (int i = 0; i < 2; ++i) {
             if (pfds[i].fd < 0 || !(pfds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
             int src = pfds[i].fd;
-            int dst = pfds[1 - i].fd;
+            // pollfd becomes -1 after read EOF; its socket still accepts writes.
+            int dst = i == 0 ? b : a;
             bool& src_open = i == 0 ? open_a : open_b;
             bool& dst_open = i == 0 ? open_b : open_a;
             ssize_t n = ::recv(src, buf, sizeof(buf), 0);

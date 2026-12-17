@@ -30,6 +30,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - name: Check Gradle wrapper
         run: printf '%s  %s\n' '2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046' gradle/wrapper/gradle-wrapper.jar | sha256sum -c -
       - name: Build, unit tests and lint
