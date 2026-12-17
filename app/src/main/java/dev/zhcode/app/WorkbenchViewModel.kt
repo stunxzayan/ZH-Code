@@ -110,6 +110,7 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun control(command: String) = action {
+        if (command in setOf("direct", "warp")) requireIdle()
         check(TermuxRelay.control(app, command)) { "Termux refused the command" }
         "Change requested; the status card will confirm it."
     }
@@ -125,15 +126,31 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun connectTunnel() = action {
-        check(state.value.lane?.active?.let { it <= 1 } != false) { "Wait for the current lane connections to finish before changing the tunnel" }
+        requireIdle()
+        check(TermuxRelay.control(app, "invalidate-proof")) { "Termux command permission is required" }
         tunnel.connect()
         "Tunnel connected. Egress verification is still required."
     }
 
     fun disconnectTunnel() = action {
-        check(state.value.lane?.active?.let { it <= 1 } != false) { "Pause new requests and wait for active connections before disconnecting" }
+        requireIdle()
+        check(TermuxRelay.control(app, "invalidate-proof")) { "Termux command permission is required" }
         tunnel.disconnect()
         "Tunnel disconnected."
+    }
+
+    fun verifyTunnel() = action {
+        check(state.value.tunnel.up && state.value.lane?.mode == "warp") { "Connect the tunnel and choose WARP IPv6 first" }
+        check(TermuxRelay.verify(app, tunnel.expectedIpv6())) { "Termux refused the route probe" }
+        "Route probe sent. Verification requires the exact tunnel IPv6 and a WARP response."
+    }
+
+    private suspend fun requireIdle() {
+        check(state.value.lane?.active?.let { it <= 1 } != false) { "Wait for current lane connections to finish before changing the route" }
+        if (state.value.engine == EngineHealth.READY) {
+            val active = EngineClient.request(token, "/api/session/active").getJSONObject("data")
+            check(active.length() == 0) { "A coding session is running. Let it finish before changing the route." }
+        }
     }
 
     fun message(text: String) { mutable.update { it.copy(message = text) } }

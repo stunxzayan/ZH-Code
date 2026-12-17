@@ -155,6 +155,7 @@ while [ "$#" -gt 0 ]; do
 done
 exit 1
 ''')
+        self.write(tools / "uname", "#!/bin/sh\nprintf 'aarch64\\n'\n")
         self.env["PATH"] = str(tools) + os.pathsep + os.environ["PATH"]
         self.assertNotEqual(self.run_host().returncode, 0)
         self.assertEqual(self.stage(), "checksum_failed")
@@ -162,7 +163,7 @@ exit 1
 
     def test_controls_are_bounded_and_preserve_existing_config(self):
         control = str(ROOT / "host/control.sh")
-        for command in ("pause", "resume", "strict-on", "strict-off", "warp", "direct"):
+        for command in ("pause", "resume", "strict-on", "strict-off", "warp", "direct", "invalidate-proof"):
             self.assertEqual(subprocess.run(["sh", control, command], env=self.env, capture_output=True).returncode, 0)
         self.assertFalse((self.zh / "paused.flag").exists())
         self.assertEqual(json.loads((self.zh / "egress_mode.json").read_text()), {"mode": "direct"})

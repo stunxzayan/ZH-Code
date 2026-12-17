@@ -39,7 +39,12 @@ object TermuxRelay {
     }
 
     fun control(context: Context, action: String): Boolean {
-        require(action in setOf("pause", "resume", "strict-on", "strict-off", "direct", "warp"))
+        require(action in setOf("pause", "resume", "strict-on", "strict-off", "direct", "warp", "invalidate-proof"))
         return relay(context, "sh \$HOME/.zh/control.sh '$action'")
+    }
+
+    fun verify(context: Context, ipv6: String): Boolean {
+        require(ipv6.matches(Regex("[a-fA-F0-9:]{2,45}")))
+        return relay(context, "sh \$HOME/.zh/verify.sh '$ipv6'")
     }
 }

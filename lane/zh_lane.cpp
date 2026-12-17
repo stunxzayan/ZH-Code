@@ -45,6 +45,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cctype>
+#include <ctime>
 
 namespace {
 
@@ -183,13 +184,18 @@ std::string status_body() {
         downloaded = static_cast<uint64_t>(progress.st_size);
     }
     const bool numeric_total = !total.empty() && total.size() < 16 && std::all_of(total.begin(), total.end(), [](unsigned char c) { return std::isdigit(c); });
+    const std::string proof = read_small(g_home + "/.zh/route-proof.json", 2048);
+    struct stat proof_stat {};
+    const bool proof_fresh = ::stat((g_home + "/.zh/route-proof.json").c_str(), &proof_stat) == 0 &&
+        std::time(nullptr) >= proof_stat.st_mtime && std::time(nullptr) - proof_stat.st_mtime < 120;
+    const bool verified = cfg.mode == "warp" && proof_fresh && proof.find("\"verified\":true") != std::string::npos;
     os << "{"
        << "\"ok\":true,"
        << "\"name\":\"zh_lane\","
        << "\"mode\":\"" << json_escape(cfg.mode) << "\","
        << "\"strict\":" << (cfg.strict ? "true" : "false") << ","
        << "\"paused\":" << (cfg.paused ? "true" : "false") << ","
-       << "\"tunnel_verified\":false,"
+       << "\"tunnel_verified\":" << (verified ? "true" : "false") << ","
        << "\"active\":" << g_active.load() << ","
        << "\"capacity\":" << kMaxClients << ","
        << "\"host_stage\":\"" << json_escape(stage_name) << "\","
@@ -236,6 +242,16 @@ bool parse_authority(const std::string& target, std::string& host, std::string& 
     if (port.empty() || port.size() > 5 || !std::all_of(port.begin(), port.end(), [](unsigned char c) { return std::isdigit(c); })) return false;
     const int number = std::stoi(port);
     return number > 0 && number <= 65535;
+}
+
+void write_lane_proof(const std::string& source) {
+    const std::string path = g_home + "/.zh/lane-proof.json";
+    std::ofstream out(path + ".new", std::ios::trunc);
+    if (!out) return;
+    out << "{\"source\":\"" << json_escape(source) << "\",\"target\":\"cloudflare.com:443\",\"at\":"
+        << static_cast<long long>(std::time(nullptr)) << "}";
+    out.close();
+    if (out) ::rename((path + ".new").c_str(), path.c_str());
 }
 
 int connect_target(const std::string& host, const std::string& port, bool ipv6_only, std::string& error) {
@@ -305,6 +321,17 @@ int connect_target(const std::string& host, const std::string& port, bool ipv6_o
         }
         if (cr == 0) {
             ::fcntl(fd, F_SETFL, flags);
+            // Record the actual tunnel source for the route-proof check. A
+            // trace that says warp=on is not enough if the host already uses
+            // WARP outside this app.
+            if (ipv6_only && host == "cloudflare.com" && port == "443") {
+                struct sockaddr_in6 local {};
+                socklen_t local_len = sizeof(local);
+                if (::getsockname(fd, reinterpret_cast<struct sockaddr*>(&local), &local_len) == 0) {
+                    char text[INET6_ADDRSTRLEN] {};
+                    if (::inet_ntop(AF_INET6, &local.sin6_addr, text, sizeof(text))) write_lane_proof(text);
+                }
+            }
             struct timeval timeout {};
             timeout.tv_sec = 30;
             ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
@@ -430,7 +457,7 @@ void handle_client(int client) {
         return;
     }
     std::string err;
-    int upstream = connect_target(host, port, cfg.mode == "warp" && pinned_host(host), err);
+    int upstream = connect_target(host, port, cfg.mode == "warp" && (pinned_host(host) || host == "cloudflare.com"), err);
     if (upstream < 0) {
         g_errors++;
         if (cfg.strict) {

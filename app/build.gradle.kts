@@ -45,7 +45,7 @@ val bundleHost by tasks.registering(Tar::class) {
     archiveFileName.set("zh-host.tar.gz")
     compression = Compression.GZIP
     destinationDirectory.set(layout.buildDirectory.dir("generated/hostAssets/host"))
-    from(rootProject.file("host")) { into("host"); include("*.sh") }
+    from(rootProject.file("host")) { into("host"); include("*.sh", "*.py") }
     from(rootProject.file("lane")) { into("lane"); include("zh_lane.cpp", "Makefile") }
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true

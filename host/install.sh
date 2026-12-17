@@ -15,7 +15,7 @@ make -C "$ROOT/lane"
 cp "$ROOT/lane/zh_lane" "$ZH_DIR/bin/zh_lane.new"
 chmod 700 "$ZH_DIR/bin/zh_lane.new"
 mv "$ZH_DIR/bin/zh_lane.new" "$ZH_DIR/bin/zh_lane"
-for script in serve.sh up.sh control.sh; do
+for script in serve.sh up.sh control.sh verify.sh route_proof.py; do
     cp "$HERE/$script" "$ZH_DIR/$script.new"
     chmod 700 "$ZH_DIR/$script.new"
     mv "$ZH_DIR/$script.new" "$ZH_DIR/$script"

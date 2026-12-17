@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: make -C lane test
-      - run: python3 host/tests/test_host.py
+      - run: python3 -m unittest discover -s host/tests -p 'test_*.py' -v
       - run: python3 guard/tests/test_guard.py
   android:
     runs-on: ubuntu-latest

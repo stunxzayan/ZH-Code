@@ -119,7 +119,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
             if (tab == 1) Panel {
                 Text("Guard", style = MaterialTheme.typography.headlineSmall)
                 InfoCard("Route") {
-                    Text(if (state.tunnel.up) "WireGuard connected · egress unverified" else "Tunnel disconnected")
+                    Text(if (!state.tunnel.up) "Tunnel disconnected" else if (state.lane?.tunnelVerified == true) "WARP egress verified · proof expires after two minutes" else "WireGuard connected · egress unverified")
                     Text("Received ${state.tunnel.received} B · sent ${state.tunnel.sent} B")
                     Text("A handshake or an open proxy port alone does not prove the provider route.", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { configPicker.launch(arrayOf("*/*")) }, enabled = !state.busy && !state.tunnel.up) { Text("Import WireGuard / WARP config") }
@@ -130,6 +130,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                         }, enabled = state.hasTunnel && !state.tunnel.up && !state.busy) { Text("Connect") }
                         OutlinedButton(onClick = model::disconnectTunnel, enabled = state.tunnel.up && !state.busy) { Text("Disconnect") }
                     }
+                    OutlinedButton(onClick = model::verifyTunnel, enabled = state.tunnel.up && state.lane?.mode == "warp" && !state.busy) { Text("Verify egress") }
                 }
                 InfoCard("Lane") {
                     val lane = state.lane

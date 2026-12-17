@@ -21,6 +21,13 @@ class TunnelController private constructor(context: Context) {
         override fun onStateChange(newState: Tunnel.State) { /* State is read from the backend, never assumed. */ }
     }
     fun hasConfig() = storage.exists()
+    suspend fun expectedIpv6(): String = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            Config.parse(storage.load().byteInputStream()).`interface`.addresses
+                .firstOrNull { it.address is java.net.Inet6Address }?.address?.hostAddress
+                ?: error("The imported tunnel has no IPv6 address")
+        }
+    }
 
     suspend fun importConfig(text: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
