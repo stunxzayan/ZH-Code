@@ -21,6 +21,9 @@ class TunnelController private constructor(context: Context) {
         override fun onStateChange(newState: Tunnel.State) { /* State is read from the backend, never assumed. */ }
     }
     fun hasConfig() = storage.exists()
+    suspend fun isUp(): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock { backend.getState(tunnel) == Tunnel.State.UP }
+    }
     suspend fun expectedIpv6(): String = withContext(Dispatchers.IO) {
         mutex.withLock {
             Config.parse(storage.load().byteInputStream()).`interface`.addresses

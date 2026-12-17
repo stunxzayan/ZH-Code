@@ -24,9 +24,9 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`docs/04-roadmap.md`](docs/04-roadmap.md) | Build order from 0 to 100 | living |
 | [`docs/05-upgrade-progress.md`](docs/05-upgrade-progress.md) | Upgrade checkpoint against ZappCode with verified evidence | living |
 | [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **11 tests pass** |
-| [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **15 tests pass** |
-| [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **13 host tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, authenticated WebView, session backup) | **compiled, unit-tested and linted in CI** |
+| [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **16 tests pass** |
+| [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **14 host tests pass** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration, guard policy, authenticated WebView, session backup) | **31 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 
 ## Quickstart (Termux)
 
@@ -87,18 +87,22 @@ rotate. Every decision is returned with a reason the UI can display.
 
 ## Status
 
-- Verified locally: lane 11 tests, host 13 tests, guard 15 tests, and an
-  opt-in smoke run against the pinned engine 2.4.1 (auth rejection, browser
-  pairing, session export/import).
+- Verified locally: lane 11 tests, host 14 tests, guard 16 tests, 31 Kotlin
+  JVM tests (WARP client/config/manager and guard policy/parser), a live
+  WARP registration + authenticated deletion probe, and an opt-in smoke run
+  against the pinned engine 2.4.1 (auth rejection, browser pairing, session
+  export/import).
 - Verified in GitHub Actions: host/lane/guard tests, Android unit tests,
   release lint, debug and release APK builds.
 - Implemented in the app: isolated setup, per-install device token, hardened
   authenticated WebView, encrypted WireGuard config import with Termux-only
-  application selector, authenticated lane status, session backup UI, and
-  socket-bound tunnel proof.
-- Still planned: automatic WARP registration/pool rotation, full guard loop
-  migration to Kotlin, signed release/update feed, and physical-device
-  end-to-end verification. See the [roadmap](docs/04-roadmap.md).
+  application selector, automatic Cloudflare WARP registration with encrypted
+  identity/token storage and authenticated retirement of replaced identities,
+  Kotlin guard policy/classifier mirroring the executable spec, authenticated
+  lane status, session backup UI, and socket-bound tunnel proof.
+- Still planned: identity pool and rotation loop consuming engine wall events,
+  hot swap/keeper, signed release/update feed, and physical-device end-to-end
+  verification. See the [roadmap](docs/04-roadmap.md).
 
 ## License
 

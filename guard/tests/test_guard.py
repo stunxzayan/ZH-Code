@@ -48,6 +48,15 @@ class ClassifyTests(unittest.TestCase):
         wall = g.classify_response(payload)
         self.assertFalse(wall.account_wide)
 
+    def test_nested_list_and_chatgpt_are_classified(self):
+        payload = [{"error": {"message": "Free usage limit reached", "retryAfter": 3600}}]
+        wall = g.classify_response(payload)
+        self.assertEqual(wall.kind, g.WallKind.FREE)
+        self.assertEqual(wall.retry_after_ms, 3_600_000)
+        self.assertTrue(wall.account_wide)
+        chatgpt = g.classify_response({"error": {"message": "ChatGPT subscription limit reached"}})
+        self.assertEqual(chatgpt.kind, g.WallKind.CHATGPT)
+
 
 class PolicyTests(unittest.TestCase):
     def test_two_hops_then_pause(self):

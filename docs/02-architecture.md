@@ -32,11 +32,13 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 │    ├─ SessionTransfer    validated ≤ 32 MB JSON transcript export/import               │
 │    ├─ LaneClient         reads http://127.0.0.1:41989/__zh/status                     │
 │    ├─ TunnelController   WireGuard-Go backend, encrypted config import, Termux-only    │
+│    ├─ WarpClient/Manager register POST /reg, build config, authenticated delete on swap│
+│    ├─ WarpStore          encrypted WARP identity/token and pending-delete queue         │
 │    ├─ SecureConfig       JSON config encrypted with Android Keystore                   │
 │    ├─ TermuxRelay        RUN_COMMAND → setup/start/control/verify/verify.sh            │
 │    ├─ PayloadServer      nonce-protected loopback handoff of host bundle (SHA-256)     │
 │    ├─ GuardService       foreground watchdog (3 s tick)                                │
-│    └─ WallParser         provider limit classification (Kotlin mirror of zh_guard.py)  │
+│    └─ WallParser/Policy  wall classification + rotation policy (mirror of zh_guard.py) │
 └───────────────────────────────────────────────────────────────────────────────────────┘
                  │ loopback HTTP + broadcasts                 ▲ status / stage / proof
                  ▼                                            │
@@ -63,13 +65,19 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `engine/SessionTransfer.kt` | Session list, transcript validation, export/import API |
 | `engine/DeviceIdentity.kt` | Per-install 64-hex token in app-private storage |
 | `vpn/TunnelController.kt` | WireGuard-Go state and Termux-only config import |
-| `vpn/SecureConfig.kt` | Android Keystore-encrypted tunnel config storage |
+| `vpn/SecureConfig.kt` | Android Keystore-encrypted storage (tunnel, WARP identity) |
+| `vpn/WarpIdentity.kt` | Strict WARP identity validation and wg-quick config builder |
+| `vpn/WarpClient.kt` | Bounded `POST /reg` and bearer-authenticated `DELETE /reg/{id}` client |
+| `vpn/WarpStore.kt`, `vpn/WarpManager.kt` | Encrypted identity store, pending-delete queue and lifecycle |
 | `termux/TermuxRelay.kt`, `termux/PayloadServer.kt` | Host bundle handoff and commands |
 | `lane/LaneClient.kt` | Loopback-only lane status probe |
-| `guard/Wall.kt`, `guard/GuardService.kt` | Wall model/parser and foreground watchdog |
+| `guard/Wall.kt`, `guard/GuardPolicy.kt`, `guard/GuardService.kt` | Wall model/parser, pure rotation policy, foreground watchdog |
 
-Still planned: automatic WARP registration, identity pool, rotation engine and
-the Kotlin guard loop (see roadmap).
+Automatic WARP registration now builds a validated wg-quick config (IPv6
+`/128`, optional IPv4 `/32`, advertised endpoint/ports, WARP DNS, MTU 1280),
+stores the identity and token encrypted, and queues replaced identities for
+bearer-authenticated deletion with bounded retries. Still planned: identity
+pool, rotation engine and the Kotlin guard loop (see roadmap).
 
 ### 2.2 Termux side (`host/`, `lane/`)
 
@@ -135,8 +143,10 @@ WARP mode).
    requires the lane's recorded bound IPv6 source to equal the tunnel's IPv6
    address, `warp=on|plus`, and a public IPv6 trace address.
 6. When the provider answers with a usage limit, `WallParser` classifies it
-   and the guard policy decides hop/wait/pause. Automatic rotation is still
-   planned.
+   (plain text or nested JSON, object or list) and `GuardPolicy` decides
+   hop/wait/pause. The app can register a WARP identity automatically and
+   import its encrypted config; automatic rotation from live engine wall
+   events is still planned.
 
 ## 5. Security and correctness choices for ZH Code
 

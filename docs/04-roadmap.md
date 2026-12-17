@@ -44,23 +44,32 @@ source only · `[ ]` planned.
 - [x] Encrypted config import (`SecureConfig` via Android Keystore)
 - [x] Route proof: lane binds `tun*` IPv6 source; trace proof matches it and
   expires after 120 s
-- [ ] Config builder from automatic WARP registration (v6 + optional v4 /32,
-  peer key, endpoint edge, allowed IPs)
+- [x] Config builder from automatic WARP registration (v6 + optional v4 /32,
+  peer key, endpoint edge, allowed IPs) — `WarpConfig`
+- [x] Strict validation of registration response, keys, addresses and
+  endpoints (no config injection); unit tests
 - [ ] Hot swap: rebuild config without tearing down the TUN; rekey budget
 - [ ] Keeper loop: handshake/tx-rx counters, proof before rotation counts
 
 ## 4. WARP registration + pool
-- [ ] X25519 keygen (Android Keystore or in-memory libsodium/BouncyCastle)
-- [ ] `POST https://api.cloudflareclient.com/v0a2302/reg` client
-- [ ] Registration delete when retiring identities
+- [x] X25519 keygen via WireGuard-Go `KeyPair` (in-memory)
+- [x] `POST https://api.cloudflareclient.com/v0a2302/reg` client with pinned
+  production endpoint, loopback-only test exception, bounded responses
+- [x] Registration delete when retiring identities (bearer auth, 204/404
+  treated as gone, encrypted pending-delete queue, bounded cleanup retries)
+- [x] Encrypted identity/token storage (`WarpStore` + `SecureConfig`)
+- [x] Live JVM probe: registration succeeded and the identity was deleted
+  with bearer auth (production endpoint)
 - [ ] Pool persistence: proven slots (5), parked spares (10), spend entries,
   `/64` burn list and `/48` family poisoning with expiry
 - [ ] Edge list (AAAA pool) + edge pins/reroll control file
 
 ## 5. Guard engine
-- [~] Wall parser model in Kotlin (`guard/Wall.kt`)
+- [x] Wall parser/classifier in Kotlin (`guard/Wall.kt`) including nested
+  JSON objects/lists and account-wide retry detection
 - [~] Foreground watchdog observes engine/lane health
-- [ ] Port all `zh_guard.py` policy to Kotlin and add instrumented/unit tests
+- [x] Port all `zh_guard.py` policy constants/state/time helpers to Kotlin
+  (`GuardPolicy.kt`) with JVM tests aligned to the Python spec
 - [ ] Wall ledger: parse engine SSE/JSON errors + status codes, persist queue
 - [ ] 10 s guard loop: cooldown, live-turn lease, idle wait, rotate
 - [ ] Free-limit deadline: stated retry clamp 15 s–3 h, else 00:00 UTC

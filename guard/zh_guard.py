@@ -171,7 +171,7 @@ def classify_response(payload: Any, status: Optional[int] = None) -> Optional[Wa
     if not isinstance(payload, (dict, list, str)):
         return None
 
-    retry = _retry_after_from(payload if isinstance(payload, dict) else None)
+    retry = _retry_after_from(payload)
     texts = list(_iter_error_strings(payload))
     joined = "\n".join(texts)
     wall = classify_text(joined, status=status, retry_after_ms=retry)

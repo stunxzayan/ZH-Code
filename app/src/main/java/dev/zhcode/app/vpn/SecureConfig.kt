@@ -11,15 +11,24 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** WireGuard private keys stay in app-private storage, encrypted by Android Keystore. */
-class SecureConfig(context: Context) {
-    private val file = AtomicFile(File(context.filesDir, "tunnel.enc"))
+/** WireGuard keys and registration tokens stay in app-private storage, encrypted by Android Keystore. */
+class SecureConfig(
+    context: Context,
+    fileName: String = "tunnel.enc",
+    private val alias: String = "zh-tunnel",
+) {
+    init {
+        require(fileName.matches(Regex("[a-z0-9._-]{1,40}"))) { "Invalid secure file name" }
+        require(alias.matches(Regex("[a-z0-9._-]{1,40}"))) { "Invalid secure key alias" }
+    }
+    private val file = AtomicFile(File(context.filesDir, fileName))
     fun exists() = file.baseFile.exists()
+    fun loadOrNull(): String? = if (exists()) load() else null
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey("zh-tunnel", null) as? SecretKey)?.let { return it }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder("zh-tunnel", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }

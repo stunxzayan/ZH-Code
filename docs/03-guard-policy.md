@@ -6,7 +6,9 @@ Cloudflare rate-limits registrations per source. The policy therefore treats
 rotation as a bounded, measured action.
 
 Executable spec: `guard/zh_guard.py` (tests: `python3 guard/tests/test_guard.py`).
-Kotlin mirror: `app/src/main/java/dev/zhcode/app/guard/Wall.kt`.
+Kotlin mirror: `app/src/main/java/dev/zhcode/app/guard/Wall.kt` (parser,
+classifier, JSON response/list handling) and `GuardPolicy.kt` (constants,
+state machine, time helpers), with aligned JVM tests in `app/src/test`.
 
 ## 1. Wall types
 

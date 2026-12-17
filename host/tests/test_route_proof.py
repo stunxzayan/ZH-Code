@@ -36,6 +36,16 @@ class RouteProofTests(unittest.TestCase):
         self.assertFalse(route_proof.evaluate(TRACE, self.lane(), EXPECTED, now=1_010)["verified"])
         self.assertFalse(route_proof.evaluate("", self.lane(), EXPECTED, now=1_010)["verified"])
 
+    def test_compares_ipv6_by_value_not_spelling(self):
+        public = "ip=2606:4700:4700::1111\nwarp=on\n"
+        expanded = "2606:4700:0110:0000:0000:0000:0000:0001"
+        compressed = "2606:4700:110::1"
+        self.assertTrue(route_proof.evaluate(public, self.lane(source=compressed), expanded, now=1_010)["verified"])
+        self.assertTrue(route_proof.evaluate(public, self.lane(source=expanded), compressed, now=1_010)["verified"])
+        self.assertEqual(compressed, route_proof.evaluate(public, self.lane(source=expanded), expanded, now=1_010)["source"])
+        self.assertFalse(route_proof.evaluate(public, self.lane(), "not-an-address", now=1_010)["verified"])
+        self.assertFalse(route_proof.evaluate(public, self.lane(at=True), EXPECTED, now=1_010)["verified"])
+
 
 if __name__ == "__main__":
     unittest.main()

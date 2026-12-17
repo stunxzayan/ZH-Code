@@ -18,6 +18,9 @@ import dev.zhcode.app.termux.PayloadServer
 import dev.zhcode.app.termux.TermuxRelay
 import dev.zhcode.app.vpn.TunnelController
 import dev.zhcode.app.vpn.TunnelSnapshot
+import dev.zhcode.app.vpn.WarpConfig
+import dev.zhcode.app.vpn.WarpManager
+import dev.zhcode.app.vpn.WarpStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -37,6 +40,9 @@ data class WorkbenchState(
     val message: String = "",
     val hasTunnel: Boolean = false,
     val tunnel: TunnelSnapshot = TunnelSnapshot(),
+    val warpRegistered: Boolean = false,
+    val warpIpv6: String? = null,
+    val warpPendingDelete: Int = 0,
     val browserUrl: String? = null,
     val sessions: List<SessionSummary> = emptyList(),
     val nextSessionPage: String? = null,
@@ -46,11 +52,18 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
     private val app = application
     val token = DeviceIdentity.token(app)
     private val tunnel = TunnelController.get(app)
+    private val warp = WarpManager(WarpStore(app))
     private val mutable = MutableStateFlow(WorkbenchState())
     val state = mutable.asStateFlow()
     private var payload: PayloadServer? = null
 
     init {
+        viewModelScope.launch {
+            refreshWarpStatus()
+            if (state.value.warpPendingDelete > 0) {
+                cleanupWarp()
+            }
+        }
         viewModelScope.launch {
             while (isActive) {
                 val installed = runCatching { app.packageManager.getPackageInfo("com.termux", 0); true }.getOrDefault(false)
@@ -123,6 +136,44 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
         tunnel.importConfig(text)
         mutable.update { it.copy(hasTunnel = true) }
         "Tunnel saved. Only Termux will use it."
+    }
+
+    fun registerWarp() = action {
+        requireIdle()
+        check(!tunnel.isUp()) { "Disconnect the tunnel before registering a new WARP identity" }
+        val identity = warp.registerFresh()
+        try {
+            tunnel.importConfig(WarpConfig.build(identity))
+        } catch (error: Exception) {
+            refreshWarpStatus()
+            throw error
+        }
+        refreshWarpStatus()
+        mutable.update { it.copy(hasTunnel = true) }
+        viewModelScope.launch { cleanupWarp() }
+        "WARP identity registered and config encrypted. Connect the tunnel to use it."
+    }
+
+    private suspend fun refreshWarpStatus() {
+        val status = warp.status()
+        mutable.update {
+            it.copy(
+                warpRegistered = status.registered,
+                warpIpv6 = status.ipv6,
+                warpPendingDelete = status.pendingDelete,
+            )
+        }
+    }
+
+    private suspend fun cleanupWarp() {
+        try {
+            warp.cleanupPending(limit = 2)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Retry on next launch; retired identities stay encrypted in the queue.
+        }
+        refreshWarpStatus()
     }
 
     fun connectTunnel() = action {
