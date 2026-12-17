@@ -42,14 +42,20 @@
 #include <unistd.h>
 #include <atomic>
 #include <chrono>
+#include <algorithm>
+#include <cctype>
 
 namespace {
 
 constexpr int kDefaultPort = 41988;
 constexpr size_t kBufSize = 65536;
 constexpr int kConnectTimeoutMs = 10000;
+constexpr size_t kMaxHeader = 16384;
+constexpr unsigned kMaxClients = 64;
+constexpr int kHeaderTimeoutMs = 5000;
 
 std::atomic<uint64_t> g_connections{0};
+std::atomic<unsigned> g_active{0};
 std::atomic<uint64_t> g_bytes_up{0};
 std::atomic<uint64_t> g_bytes_down{0};
 std::atomic<uint64_t> g_errors{0};
@@ -57,7 +63,8 @@ std::chrono::steady_clock::time_point g_started;
 std::string g_home;
 
 std::string home_dir() {
-    const char* h = std::getenv("HOME");
+    const char* h = std::getenv("ZH_HOME");
+    if (!h || !*h) h = std::getenv("HOME");
     return h && *h ? std::string(h) : std::string("/data/data/com.termux/files/home");
 }
 
@@ -92,8 +99,9 @@ std::string json_string_value(const std::string& json, const std::string& key) {
 }
 
 struct Config {
-    std::string mode = "warp";
+    std::string mode = "direct";
     bool strict = false;
+    bool paused = false;
 };
 
 Config load_config() {
@@ -102,6 +110,7 @@ Config load_config() {
     std::string mode = json_string_value(raw, "mode");
     if (!mode.empty()) cfg.mode = mode;
     cfg.strict = file_exists(g_home + "/.zh/strict_proxy.flag");
+    cfg.paused = file_exists(g_home + "/.zh/paused.flag");
     return cfg;
 }
 
@@ -164,6 +173,10 @@ std::string status_body() {
        << "\"name\":\"zh_lane\","
        << "\"mode\":\"" << json_escape(cfg.mode) << "\","
        << "\"strict\":" << (cfg.strict ? "true" : "false") << ","
+       << "\"paused\":" << (cfg.paused ? "true" : "false") << ","
+       << "\"tunnel_verified\":false,"
+       << "\"active\":" << g_active.load() << ","
+       << "\"capacity\":" << kMaxClients << ","
        << "\"uptime_s\":" << uptime << ","
        << "\"connections\":" << g_connections.load() << ","
        << "\"bytes_up\":" << g_bytes_up.load() << ","
@@ -173,10 +186,45 @@ std::string status_body() {
     return os.str();
 }
 
-int connect_target(const std::string& host, const std::string& port, std::string& error) {
+bool pinned_host(const std::string& host) {
+    for (const std::string root : {"opencode.ai", "opencode.com"}) {
+        if (host == root || (host.size() > root.size() &&
+            host.compare(host.size() - root.size() - 1, root.size() + 1, "." + root) == 0)) return true;
+    }
+    return false;
+}
+
+bool parse_authority(const std::string& target, std::string& host, std::string& port) {
+    if (target.empty()) return false;
+    if (target.front() == '[') {
+        const size_t end = target.find(']');
+        if (end == std::string::npos || end + 2 >= target.size() || target[end + 1] != ':') return false;
+        host = target.substr(1, end - 1);
+        struct in6_addr address {};
+        if (::inet_pton(AF_INET6, host.c_str(), &address) != 1) return false;
+        port = target.substr(end + 2);
+    } else {
+        const size_t colon = target.find(':');
+        if (colon == std::string::npos || colon == 0 || target.find(':', colon + 1) != std::string::npos) return false;
+        host = target.substr(0, colon);
+        if (host.size() > 253 || !std::all_of(host.begin(), host.end(), [](unsigned char c) {
+            return std::isalnum(c) || c == '.' || c == '-';
+        })) return false;
+        std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (host.back() == '.') host.pop_back();
+        if (host.empty()) return false;
+        port = target.substr(colon + 1);
+    }
+    if (port.empty() || port.size() > 5 || !std::all_of(port.begin(), port.end(), [](unsigned char c) { return std::isdigit(c); })) return false;
+    const int number = std::stoi(port);
+    return number > 0 && number <= 65535;
+}
+
+int connect_target(const std::string& host, const std::string& port, bool ipv6_only, std::string& error) {
     struct addrinfo hints {};
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = ipv6_only ? AF_INET6 : AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
     struct addrinfo* res = nullptr;
     int rc = ::getaddrinfo(host.c_str(), port.c_str(), &hints, &res);
     if (rc != 0) {
@@ -184,31 +232,39 @@ int connect_target(const std::string& host, const std::string& port, std::string
         return -1;
     }
     int out = -1;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kConnectTimeoutMs);
     for (struct addrinfo* ai = res; ai != nullptr && out < 0; ai = ai->ai_next) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        if (remaining <= 0) { error = "connect deadline exceeded"; break; }
         int fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) continue;
         int one = 1;
         ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         // Non-blocking connect with a bounded timeout.
         int flags = ::fcntl(fd, F_GETFL, 0);
-        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) { ::close(fd); continue; }
         int cr = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
         if (cr < 0 && errno == EINPROGRESS) {
             struct pollfd pfd {};
             pfd.fd = fd;
             pfd.events = POLLOUT;
-            int pr = ::poll(&pfd, 1, kConnectTimeoutMs);
+            int pr;
+            do { pr = ::poll(&pfd, 1, static_cast<int>(remaining)); } while (pr < 0 && errno == EINTR && std::chrono::steady_clock::now() < deadline);
             if (pr > 0) {
                 int soerr = 0;
                 socklen_t sl = sizeof(soerr);
-                ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl);
-                cr = soerr == 0 ? 0 : -1;
+                cr = ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) == 0 && soerr == 0 ? 0 : -1;
+                if (soerr) errno = soerr;
             } else {
+                if (pr == 0) errno = ETIMEDOUT;
                 cr = -1;
             }
         }
         if (cr == 0) {
             ::fcntl(fd, F_SETFL, flags);
+            struct timeval timeout {};
+            timeout.tv_sec = 30;
+            ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
             out = fd;
         } else {
             error = std::string("connect ") + host + ":" + port + " failed: " + std::strerror(errno);
@@ -270,7 +326,15 @@ void handle_client(int client) {
 
     std::string req;
     char buf[4096];
-    while (req.find("\r\n\r\n") == std::string::npos && req.size() < 16384) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kHeaderTimeoutMs);
+    while (req.find("\r\n\r\n") == std::string::npos && req.size() < kMaxHeader) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        struct pollfd readable {client, POLLIN, 0};
+        if (remaining <= 0 || ::poll(&readable, 1, static_cast<int>(remaining)) <= 0) {
+            reply_simple(client, 408, "Request Timeout", "header deadline exceeded\n");
+            ::close(client);
+            return;
+        }
         ssize_t n = ::recv(client, buf, sizeof(buf), 0);
         if (n <= 0) break;
         req.append(buf, static_cast<size_t>(n));
@@ -279,11 +343,22 @@ void handle_client(int client) {
         ::close(client);
         return;
     }
+    const size_t header_end = req.find("\r\n\r\n");
+    if (header_end == std::string::npos || header_end + 4 > kMaxHeader) {
+        reply_simple(client, req.size() >= kMaxHeader ? 431 : 400, "Bad Request", "incomplete or oversized header\n");
+        ::close(client);
+        return;
+    }
     size_t line_end = req.find("\r\n");
     std::string line = req.substr(0, line_end == std::string::npos ? req.size() : line_end);
     std::istringstream ls(line);
-    std::string method, target, version;
+    std::string method, target, version, extra;
     ls >> method >> target >> version;
+    if ((version != "HTTP/1.1" && version != "HTTP/1.0") || (ls >> extra)) {
+        reply_simple(client, 400, "Bad Request", "invalid request line\n");
+        ::close(client);
+        return;
+    }
 
     if (method == "GET" && target == "/__zh/status") {
         reply_simple(client, 200, "OK", status_body(), "application/json");
@@ -297,33 +372,23 @@ void handle_client(int client) {
     }
 
     std::string host, port;
-    if (!target.empty() && target.front() == '[') {
-        size_t close = target.find(']');
-        if (close != std::string::npos) {
-            host = target.substr(1, close - 1);
-            if (close + 1 < target.size() && target[close + 1] == ':') port = target.substr(close + 2);
-        }
-    } else {
-        size_t colon = target.rfind(':');
-        if (colon != std::string::npos) {
-            host = target.substr(0, colon);
-            port = target.substr(colon + 1);
-        } else {
-            host = target;
-        }
-    }
-    if (port.empty()) port = "443";
-    if (host.empty()) {
+    if (!parse_authority(target, host, port)) {
         reply_simple(client, 400, "Bad Request", "bad CONNECT target\n");
         ::close(client);
         return;
     }
 
+    const Config cfg = load_config();
+    if (cfg.paused || (cfg.mode != "direct" && cfg.mode != "warp") ||
+        (cfg.strict && pinned_host(host) && cfg.mode != "warp")) {
+        reply_simple(client, 503, "Service Unavailable", "lane paused or requested route unavailable\n");
+        ::close(client);
+        return;
+    }
     std::string err;
-    int upstream = connect_target(host, port, err);
+    int upstream = connect_target(host, port, cfg.mode == "warp" && pinned_host(host), err);
     if (upstream < 0) {
         g_errors++;
-        Config cfg = load_config();
         if (cfg.strict) {
             reply_simple(client, 502, "Bad Gateway", "strict mode: " + err + "\n");
         } else {
@@ -338,9 +403,19 @@ void handle_client(int client) {
         ::close(client);
         return;
     }
+    // CONNECT clients may pipeline TLS bytes with the headers. Never discard them.
+    const size_t payload = header_end + 4;
+    if (req.size() > payload) {
+        const size_t count = req.size() - payload;
+        if (!send_all(upstream, req.data() + payload, count)) {
+            ::close(upstream);
+            ::close(client);
+            return;
+        }
+        g_bytes_up += count;
+    }
     struct timeval none {};
     ::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof(none));
-    ::setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &none, sizeof(none));
     relay(client, upstream);
     ::close(upstream);
     ::close(client);
@@ -390,7 +465,21 @@ int main(int argc, char** argv) {
             std::perror("accept");
             break;
         }
-        std::thread(handle_client, client).detach();
+        if (g_active.fetch_add(1) >= kMaxClients) {
+            g_active--;
+            reply_simple(client, 503, "Service Unavailable", "lane connection capacity reached\n");
+            ::close(client);
+            continue;
+        }
+        try {
+            std::thread([client] {
+                try { handle_client(client); } catch (...) { ::close(client); g_errors++; }
+                g_active--;
+            }).detach();
+        } catch (...) {
+            g_active--;
+            ::close(client);
+        }
     }
     ::close(srv);
     return 0;

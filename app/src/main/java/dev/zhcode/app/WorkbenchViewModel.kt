@@ -1,0 +1,116 @@
+package dev.zhcode.app
+
+import android.app.Application
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.zhcode.app.engine.DeviceIdentity
+import dev.zhcode.app.engine.EngineClient
+import dev.zhcode.app.engine.EngineHealth
+import dev.zhcode.app.engine.readBounded
+import dev.zhcode.app.lane.LaneClient
+import dev.zhcode.app.lane.LaneStatus
+import dev.zhcode.app.termux.PayloadServer
+import dev.zhcode.app.termux.TermuxRelay
+import dev.zhcode.app.vpn.TunnelController
+import dev.zhcode.app.vpn.TunnelSnapshot
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class WorkbenchState(
+    val engine: EngineHealth = EngineHealth.UNAVAILABLE,
+    val lane: LaneStatus? = null,
+    val termuxInstalled: Boolean = false,
+    val relayAllowed: Boolean = false,
+    val busy: Boolean = false,
+    val message: String = "",
+    val hasTunnel: Boolean = false,
+    val tunnel: TunnelSnapshot = TunnelSnapshot(),
+)
+
+class WorkbenchViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application
+    val token = DeviceIdentity.token(app)
+    private val tunnel = TunnelController.get(app)
+    private val mutable = MutableStateFlow(WorkbenchState())
+    val state = mutable.asStateFlow()
+    private var payload: PayloadServer? = null
+
+    init {
+        viewModelScope.launch {
+            while (isActive) {
+                val installed = runCatching { app.packageManager.getPackageInfo("com.termux", 0); true }.getOrDefault(false)
+                val allowed = ContextCompat.checkSelfPermission(app, TermuxRelay.PERMISSION) == PackageManager.PERMISSION_GRANTED
+                val engine = EngineClient.health(token)
+                val lane = LaneClient.laneStatus()
+                val snapshot = try { tunnel.snapshot() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { TunnelSnapshot() }
+                mutable.update { it.copy(engine = engine, lane = lane, termuxInstalled = installed, relayAllowed = allowed, hasTunnel = tunnel.hasConfig(), tunnel = snapshot) }
+                delay(3000)
+            }
+        }
+    }
+
+    fun installHost() = action {
+        check(state.value.termuxInstalled && state.value.relayAllowed) { "Install Termux and allow command access first" }
+        payload?.close()
+        payload = withContext(Dispatchers.IO) { PayloadServer(app) }
+        check(TermuxRelay.relay(app, payload!!.command(token))) { "Termux refused the setup command" }
+        "Setup sent to Termux. The connection will turn green after the engine authenticates."
+    }
+
+    fun startHost() = action {
+        check(TermuxRelay.startHost(app, token)) { "Termux refused the start command" }
+        "Start requested. Waiting for the authenticated engine."
+    }
+
+    fun control(command: String) = action {
+        check(TermuxRelay.control(app, command)) { "Termux refused the command" }
+        "Change requested; the status card will confirm it."
+    }
+
+    fun importTunnel(uri: Uri) = action {
+        val text = withContext(Dispatchers.IO) {
+            app.contentResolver.openInputStream(uri)?.use { it.readBounded(65536).toString(Charsets.UTF_8) }
+                ?: error("Could not open the selected config")
+        }
+        tunnel.importConfig(text)
+        mutable.update { it.copy(hasTunnel = true) }
+        "Tunnel saved. Only Termux will use it."
+    }
+
+    fun connectTunnel() = action {
+        check(state.value.lane?.active?.let { it <= 1 } != false) { "Wait for the current lane connections to finish before changing the tunnel" }
+        tunnel.connect()
+        "Tunnel connected. Egress verification is still required."
+    }
+
+    fun disconnectTunnel() = action {
+        check(state.value.lane?.active?.let { it <= 1 } != false) { "Pause new requests and wait for active connections before disconnecting" }
+        tunnel.disconnect()
+        "Tunnel disconnected."
+    }
+
+    fun message(text: String) { mutable.update { it.copy(message = text) } }
+
+    private fun action(block: suspend () -> String) {
+        if (mutable.value.busy) return
+        mutable.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            try { message(block()) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { message(error.message ?: "The operation failed. Check Setup and diagnostics.") }
+            finally { mutable.update { it.copy(busy = false) } }
+        }
+    }
+
+    override fun onCleared() { payload?.close(); super.onCleared() }
+}

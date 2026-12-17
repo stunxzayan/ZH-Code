@@ -11,6 +11,7 @@ import android.content.Intent
  * com.termux.permission.RUN_COMMAND.
  */
 object TermuxRelay {
+    const val PERMISSION = "com.termux.permission.RUN_COMMAND"
     private const val ACTION_RUN_COMMAND = "com.termux.RUN_COMMAND"
     private const val EXTRA_PATH = "com.termux.RUN_COMMAND_PATH"
     private const val EXTRA_ARGUMENTS = "com.termux.RUN_COMMAND_ARGUMENTS"
@@ -32,8 +33,13 @@ object TermuxRelay {
 
     /** Starts (or leaves alone) the host bootstrap script in $HOME/.zh/serve.sh. */
     fun startHost(context: Context, password: String): Boolean {
-        val escaped = password.replace("'", "")
-        val cmd = "OPENCODE_SERVER_PASSWORD='$escaped' sh \$HOME/.zh/serve.sh"
+        require(password.matches(Regex("[a-f0-9]{64}")))
+        val cmd = "OPENCODE_SERVER_PASSWORD='$password' sh \$HOME/.zh/serve.sh"
         return relay(context, cmd)
+    }
+
+    fun control(context: Context, action: String): Boolean {
+        require(action in setOf("pause", "resume", "strict-on", "strict-off", "direct", "warp"))
+        return relay(context, "sh \$HOME/.zh/control.sh '$action'")
     }
 }

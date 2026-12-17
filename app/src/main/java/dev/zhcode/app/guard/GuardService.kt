@@ -10,6 +10,11 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import dev.zhcode.app.lane.LaneClient
+import dev.zhcode.app.engine.DeviceIdentity
+import dev.zhcode.app.engine.EngineClient
+import dev.zhcode.app.engine.EngineHealth
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,17 +35,19 @@ class GuardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        mutableRunning.value = true
         createChannel()
         startForeground(NOTIFICATION_ID, buildNotification("Starting guard…"))
         scope.launch {
             while (isActive) {
                 val lane = LaneClient.laneStatus()
-                val up = lane != null && lane.ok
+                val engine = EngineClient.health(DeviceIdentity.token(this@GuardService))
+                val up = lane?.ok == true && engine == EngineHealth.READY
                 if (up != lastLaneUp) {
                     lastLaneUp = up
                     updateNotification(
-                        if (up) "Guard active · lane ${lane?.mode ?: "warp"} · ${lane?.connections ?: 0} conns"
-                        else "Guard waiting for the Termux lane (41988)"
+                        if (up) "Engine connected · lane ${lane?.mode}"
+                        else "${engine.label} · lane ${if (lane?.ok == true) "connected" else "unavailable"}"
                     )
                 }
                 delay(TICK_MS)
@@ -53,11 +60,12 @@ class GuardService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         scope.cancel()
+        mutableRunning.value = false
         super.onDestroy()
     }
 
@@ -85,6 +93,8 @@ class GuardService : Service() {
 
     companion object {
         const val ACTION_STOP = "dev.zhcode.app.action.STOP_GUARD"
+        private val mutableRunning = MutableStateFlow(false)
+        val running = mutableRunning.asStateFlow()
         private const val CHANNEL_ID = "zh_guard"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 3_000L
@@ -99,7 +109,7 @@ class GuardService : Service() {
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, GuardService::class.java).setAction(ACTION_STOP))
+            context.stopService(Intent(context, GuardService::class.java))
         }
     }
 }
