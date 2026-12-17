@@ -43,7 +43,7 @@ object EngineClient {
     }
 
     suspend fun browserUrl(token: String): String {
-        val code = request(token, "/api/pair", "POST").getString("code")
+        val code = request(token, "/api/pair", "POST", "{}".toByteArray()).getString("code")
         require(code.matches(Regex("[A-Za-z0-9_-]{4,256}"))) { "Unexpected pairing response" }
         return "${EngineEndpoint.ORIGIN}/auth/connect/$code"
     }

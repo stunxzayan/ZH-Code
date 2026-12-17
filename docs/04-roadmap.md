@@ -1,7 +1,7 @@
 # ZH Code roadmap (0 → 100)
 
-Status legend: `[x]` in repo and tested here · `[~]` scaffold or source only ·
-`[ ]` planned.
+Status legend: `[x]` implemented and tested (locally or CI) · `[~]` partial /
+source only · `[ ]` planned.
 
 ## 0. Foundations (done)
 - [x] Teardown notes of the reference product (`docs/01-zappcode-teardown.md`)
@@ -9,30 +9,43 @@ Status legend: `[x]` in repo and tested here · `[~]` scaffold or source only ·
 - [x] Guard policy specification and tests (`docs/03-guard-policy.md`, `guard/`)
 - [x] Clean-room repo, license, structure
 
-## 1. Host lane (done)
+## 1. Host lane and bootstrap (done)
 - [x] `lane/zh_lane.cpp`: HTTP CONNECT proxy, `/__zh/status`, strict flag,
   egress mode file, loopback bind
 - [x] Build with clang++ (bionic-safe, C++17, pthread)
-- [x] Smoke test: status route, real CONNECT tunnel, failure path
-- [x] `host/up.sh` idempotent launcher with atomic lock
-- [x] `host/serve.sh` engine bootstrap (password, lock, lane, grun, prewarm)
-- [x] `host/install.sh`
+- [x] Lane tests: status identity, real CONNECT tunnel, pipelined payload,
+  duplex/half-close, pause, strict mode, bounded headers/admission
+- [x] `host/up.sh` idempotent launcher with `flock` and HTTP identity check
+- [x] `host/serve.sh` isolated engine bootstrap (`:4097`, lane `:41989`),
+  pinned v2.4.1 SHA-256, authenticated `/api/info` version check, no pkill
+- [x] `host/install.sh`, `host/control.sh`, `host/verify.sh`,
+  `host/route_proof.py`
+- [x] Host unit tests (13) including bootstrap conflicts, checksum failure,
+  lock, progress isolation, route proof
 
-## 2. Android shell (skeleton in repo)
-- [~] Gradle/Compose project, manifest with Termux relay permission
-- [~] `MainActivity` dashboard: lane + engine status, relay, guard toggle
-- [~] `TermuxRelay` via `RUN_COMMAND`
-- [~] `LaneClient` loopback probes
-- [~] `GuardService` foreground watchdog
-- [ ] Network security config: cleartext only for 127.0.0.1
-- [ ] Bundled Termux install/check flow + onboarding wizard
+## 2. Android app (compiled and tested in CI)
+- [x] Gradle 8.11.1 wrapper/Compose project, manifest with Termux relay
+- [x] `MainActivity` setup/guard/chat tabs, lane + engine status, relay, guard
+- [x] `TermuxRelay` via `RUN_COMMAND`; `PayloadServer` nonce handoff
+- [x] `LaneClient` loopback probes
+- [x] `GuardService` foreground watchdog
+- [x] Network security config: cleartext only for `127.0.0.1`/`localhost`;
+  backups/device transfer excluded
+- [x] Bundled Termux install/check flow + setup card
+- [x] `EngineClient` authenticated version probe, pairing URL, session list,
+  export/import (`SessionTransfer`, ≤ 32 MB)
+- [x] Hardened `EngineWebView` for the engine's chat/workbench UI
+- [x] Per-install 64-hex device token (`DeviceIdentity`)
+- [x] JVM unit tests (`SessionTransferTest`) and CI lint/build
 
 ## 3. Tunnel (WireGuard-Go)
-- [ ] Add WireGuard-Go dependency and `VpnService`
-- [ ] `includeApplication("com.termux")` only, MTU 1280,
-  DNS `2606:4700:4700::1111` / `1.1.1.1`
-- [ ] Config builder from registration (v6 + optional v4 /32, peer key,
-  endpoint edge, allowed IPs `::/0`, `0.0.0.0/0`)
+- [x] WireGuard-Go dependency, `GoBackend`, VPN permission flow
+- [x] `includeApplication("com.termux")` only, MTU 1280
+- [x] Encrypted config import (`SecureConfig` via Android Keystore)
+- [x] Route proof: lane binds `tun*` IPv6 source; trace proof matches it and
+  expires after 120 s
+- [ ] Config builder from automatic WARP registration (v6 + optional v4 /32,
+  peer key, endpoint edge, allowed IPs)
 - [ ] Hot swap: rebuild config without tearing down the TUN; rekey budget
 - [ ] Keeper loop: handshake/tx-rx counters, proof before rotation counts
 
@@ -45,7 +58,9 @@ Status legend: `[x]` in repo and tested here · `[~]` scaffold or source only ·
 - [ ] Edge list (AAAA pool) + edge pins/reroll control file
 
 ## 5. Guard engine
-- [ ] Port `zh_guard.py` policy to Kotlin and add instrumented/unit tests
+- [~] Wall parser model in Kotlin (`guard/Wall.kt`)
+- [~] Foreground watchdog observes engine/lane health
+- [ ] Port all `zh_guard.py` policy to Kotlin and add instrumented/unit tests
 - [ ] Wall ledger: parse engine SSE/JSON errors + status codes, persist queue
 - [ ] 10 s guard loop: cooldown, live-turn lease, idle wait, rotate
 - [ ] Free-limit deadline: stated retry clamp 15 s–3 h, else 00:00 UTC
@@ -53,28 +68,33 @@ Status legend: `[x]` in repo and tested here · `[~]` scaffold or source only ·
 - [ ] Hold/retry queue: resume the prompt after a proven hop
 
 ## 6. Lane policy parity
-- [ ] AAAA-only dialing for pinned provider hosts
-- [ ] Strict fail-closed flag for pinned hosts
-- [ ] Mode switching: `warp` / `direct` / `tor` / `custom` (SOCKS5)
-- [ ] Control files written by the app, read by the lane
+- [~] AAAA-only dialing for pinned provider hosts in WARP mode
+- [x] Strict fail-closed flag for pinned hosts when mode is not WARP
+- [~] Mode switching: `warp` / `direct` (Tor/custom SOCKS5 planned)
+- [x] Control files written by the app via Termux, read by the lane
 - [ ] Totals: per-host connection counters in status (no payload logging)
 
 ## 7. UI polish
-- [ ] Guard card: solid/parked/runway, wall type, reason, next action
+- [ ] Full guard card: solid/parked/runway, wall type, reason, next action
 - [ ] Repair (one tap): disconnect → new keys → reconnect → refresh → verify
-- [ ] Doctor panel: last probe, tunnel verdict, lane status
-- [ ] Shell/terminal tab, Projects, chat via engine web UI
-- [ ] Settings: protections (WARP keeper, Zen Guard, strict, auto-repair)
+- [~] Diagnostics: engine/lane status, host stage and download progress,
+  tunnel proof status
+- [~] Chat/workbench via engine WebView; session export/import
+- [~] Settings: strict mode, pause/new-request controls, tunnel import
+- [ ] Shell/terminal tab and projects screen
 
 ## 8. Update & release
 - [ ] Signed release APK + changelog JSON feed on GitHub Releases
 - [ ] SHA-256 verification and Android installer flow
-- [ ] Engine tarball pinned SHA-256 check in `serve.sh`
-- [ ] CI: build lane + run `make -C lane test`, `python3 guard/tests/test_guard.py`
+- [x] Engine tarball pinned SHA-256 check in `serve.sh`
+- [x] CI: lane tests, all host tests, guard tests, Android unit tests, lint,
+  debug/release APK builds
 
 ## 9. Hardening
-- [ ] `debuggable=false`, cleartext restricted to loopback
-- [ ] No secrets in assets; runtime-generated per-install device token
-- [ ] Fuzz the lane request parser; cap header size and concurrent connections
-- [ ] Battery/Doze tests for the foreground service
-- [ ] Threat model: no hidden telemetry, no third-party analytics
+- [x] `debuggable=false`, cleartext restricted to loopback
+- [x] No secrets in assets; runtime per-install 64-hex device token
+- [x] Lane request parser bounded by size/time, admission cap 64, half-close
+  relay tests
+- [ ] Fuzz the lane request parser continuously
+- [ ] Battery/Doze tests for the foreground service on a physical device
+- [x] Threat model / isolation notes (`docs/02-architecture.md` §5)

@@ -16,7 +16,7 @@
 //                               cannot be resolved/reached
 //
 // Build:  make            (needs a C++17 compiler; bionic on Termux works)
-// Run:    ./zh_lane [port]      default port 41988
+// Run:    ./zh_lane [port]      default port 41989
 
 #include <arpa/inet.h>
 #include <cerrno>

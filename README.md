@@ -8,10 +8,10 @@ ZappCode app worked. It keeps the architecture that matters and makes the
 fragile parts explicit, bounded and testable.
 
 ```
-Termux: opencode serve :4096  ──HTTPS_PROXY──▶  zh_lane :41988  ──▶  tun0 (WireGuard/64)  ──▶  provider
+Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──▶  tun0 (WireGuard/64)  ──▶  provider
         ▲                                                                   ▲
         │ RUN_COMMAND + per-install token                                   │ guard policy
-        └──────────────────────── Android app (Compose UI, guard) ──────────┘
+        └──────────────────────── Android app (Compose UI, tunnel, guard) ──┘
 ```
 
 ## What is in the repo
@@ -22,10 +22,11 @@ Termux: opencode serve :4096  ──HTTPS_PROXY──▶  zh_lane :41988  ──
 | [`docs/02-architecture.md`](docs/02-architecture.md) | ZH Code component map, ports, control files, flow | design |
 | [`docs/03-guard-policy.md`](docs/03-guard-policy.md) | Wall types, rotation limits, wait ladder | spec |
 | [`docs/04-roadmap.md`](docs/04-roadmap.md) | Build order from 0 to 100 | living |
-| [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files | **builds and passes tests** |
+| [`docs/05-upgrade-progress.md`](docs/05-upgrade-progress.md) | Upgrade checkpoint against ZappCode with verified evidence | living |
+| [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **11 tests pass** |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **15 tests pass** |
-| [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh` — Termux bootstrap | POSIX-sh checked |
-| [`app/`](app/) | Android project skeleton (Kotlin, Compose, guard service, Termux relay, lane client) | scaffold, needs Android SDK |
+| [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **13 host tests pass** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, authenticated WebView, session backup) | **compiled, unit-tested and linted in CI** |
 
 ## Quickstart (Termux)
 
@@ -36,24 +37,30 @@ make -C lane            # produces lane/zh_lane (C++17, no deps)
 # 2. Run the lane tests
 make -C lane test       # status route + real CONNECT tunnel + failure path
 
-# 3. Run the guard policy tests
+# 3. Run guard and host tests (including route-proof and bootstrap tests)
 python3 guard/tests/test_guard.py
+python3 -m unittest discover -s host/tests -p 'test_*.py' -v
 
 # 4. Install host pieces into ~/.zh
 sh host/install.sh
 
-# 5. Start the host (the app normally does this with the device token)
-OPENCODE_SERVER_PASSWORD="$(head -c 32 /dev/urandom | base64 | tr -dc A-Za-z0-9 | cut -c1-64)" \
+# 5. Start the host (the app normally does this with the per-install device token)
+OPENCODE_SERVER_PASSWORD="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" \
   sh ~/.zh/serve.sh
 ```
 
-`serve.sh` downloads the pinned `opencode-linux-arm64` engine (v2.4.1),
-validates the archive, runs it through `glibc-runner` (`grun`, never `proot`)
-on `127.0.0.1:4096`, and wires provider traffic to the lane on `127.0.0.1:41988`.
+`serve.sh` uses the isolated ports `127.0.0.1:4097` (engine) and
+`127.0.0.1:41989` (lane). It downloads the pinned `opencode-linux-arm64`
+v2.4.1 archive, verifies its SHA-256 before extracting only the `opencode`
+member, runs it through `glibc-runner` (`grun`, never `proot`), and reports
+ready only after an authenticated `/api/info` call returns version `2.4.1`.
+The lane binds egress sockets to the `tun*` IPv6 source when WARP mode is
+selected; `verify.sh` checks the actual bound socket, not just a proxy port.
 
-The Android module (`app/`) is a Gradle/Compose scaffold. Build it with
-Android Studio or the Android SDK (JDK 17, compileSdk 36); it was authored but
-not compiled in the Termux-only environment this repo was created in.
+The Android module (`app/`) builds with the committed Gradle 8.11.1 wrapper
+(JDK 17, compileSdk 36). GitHub Actions compiles debug/release APKs, runs the
+JVM unit tests, and runs release lint. An opt-in real-engine contract check is
+available with `python3 host/tests/smoke_engine.py --engine <path>`.
 
 ## The guard in one paragraph
 
@@ -80,10 +87,18 @@ rotate. Every decision is returned with a reason the UI can display.
 
 ## Status
 
-- Working and tested here: `lane/zh_lane.cpp`, `guard/zh_guard.py`.
-- Reviewed for syntax only: `host/*.sh`.
-- Scaffold: `app/` (Kotlin/Compose), tunnel and rotation engine are next per
-  the [roadmap](docs/04-roadmap.md).
+- Verified locally: lane 11 tests, host 13 tests, guard 15 tests, and an
+  opt-in smoke run against the pinned engine 2.4.1 (auth rejection, browser
+  pairing, session export/import).
+- Verified in GitHub Actions: host/lane/guard tests, Android unit tests,
+  release lint, debug and release APK builds.
+- Implemented in the app: isolated setup, per-install device token, hardened
+  authenticated WebView, encrypted WireGuard config import with Termux-only
+  application selector, authenticated lane status, session backup UI, and
+  socket-bound tunnel proof.
+- Still planned: automatic WARP registration/pool rotation, full guard loop
+  migration to Kotlin, signed release/update feed, and physical-device
+  end-to-end verification. See the [roadmap](docs/04-roadmap.md).
 
 ## License
 
