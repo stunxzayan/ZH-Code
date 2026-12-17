@@ -5,7 +5,7 @@ umask 077
 ZH_HOME=${ZH_HOME:-$HOME}
 ZH_DIR="$ZH_HOME/.zh"
 ENGINE_PORT=${ZH_ENGINE_PORT:-4097}
-LANE_PORT=${ZH_LANE_PORT:-41988}
+LANE_PORT=${ZH_LANE_PORT:-41989}
 BIN=${ZH_ENGINE_BIN:-$ZH_DIR/engine/opencode}
 ENGINE_VERSION=v2.4.1
 ENGINE_SHA256=cb28cf94541aeb62a4b2ea5997a99b5dd6bae595a772f36fbe279299f2032a4f
@@ -26,6 +26,7 @@ no_proxy_run() {
 }
 command -v curl >/dev/null || fail dependencies 'Install curl in Termux first.'
 command -v flock >/dev/null || fail dependencies 'Install util-linux in Termux first.'
+command -v python3 >/dev/null || fail dependencies 'Install python in Termux first.'
 # Kernel releases flock even after a crash. A second launcher never steals it.
 exec 9>"$ZH_DIR/serve.lock"
 flock -n 9 || exit 0
@@ -41,19 +42,32 @@ case "$OPENCODE_SERVER_PASSWORD" in
 esac
 [ "${#OPENCODE_SERVER_PASSWORD}" -eq 64 ] || fail password 'Invalid device token length.'
 export OPENCODE_SERVER_PASSWORD
+printf '%s' "$OPENCODE_SERVER_PASSWORD" >"$ZH_DIR/server.pw.new"
+mv "$ZH_DIR/server.pw.new" "$ZH_DIR/server.pw"
 
 answers() {
-    no_proxy_run curl -sS --max-time 3 --user "opencode:$OPENCODE_SERVER_PASSWORD" \
-        -o "$ZH_DIR/probe.json" -w '%{http_code}' "http://127.0.0.1:$ENGINE_PORT/api/info" 2>/dev/null || true
+    response=$(no_proxy_run curl -sS --max-time 3 --user "opencode:$OPENCODE_SERVER_PASSWORD" \
+        -o "$ZH_DIR/probe.json" -w '%{http_code}' "http://127.0.0.1:$ENGINE_PORT/api/info" 2>/dev/null || true)
+    if [ "$response" = 200 ]; then
+        if python3 -c 'import json,sys; value=json.load(open(sys.argv[1])); sys.exit(0 if isinstance(value,dict) and value.get("version")==sys.argv[2] else 1)' \
+            "$ZH_DIR/probe.json" "${ENGINE_VERSION#v}" 2>/dev/null; then
+            printf '200'
+        else
+            printf 'incompatible'
+        fi
+    else
+        printf '%s' "$response"
+    fi
 }
 code=$(answers)
 case "$code" in
-    200) stage ready; exit 0 ;;
     401|403) fail auth_conflict 'A server on the ZH port rejected this device token. No process was killed.' ;;
+    incompatible) fail incompatible 'The ZH port returned an unexpected server version or document.' ;;
 esac
 
 stage lane
 sh "$ZH_DIR/up.sh" >>"$LOG" 2>&1 || fail lane_failed 'The lane could not start; refusing a silent direct fallback.'
+[ "$code" != 200 ] || { stage ready; exit 0; }
 
 if [ ! -x "$BIN" ]; then
     case "$(uname -m)" in aarch64|arm64) ;; *) fail architecture 'The pinned engine requires arm64.' ;; esac
@@ -102,6 +116,7 @@ while [ "$i" -lt 60 ]; do
     case "$code" in
         200) stage ready; exit 0 ;;
         401|403) fail auth_conflict 'Engine authentication failed; no other process was replaced.' ;;
+        incompatible) fail incompatible 'The engine returned an unexpected server version or document.' ;;
     esac
     kill -0 "$engine_pid" 2>/dev/null || fail engine_exited 'Engine exited. See the private host log.'
     i=$((i + 1))

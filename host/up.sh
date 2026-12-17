@@ -4,7 +4,7 @@ umask 077
 ZH_HOME=${ZH_HOME:-$HOME}
 ZH_DIR="$ZH_HOME/.zh"
 BIN="$ZH_DIR/bin/zh_lane"
-PORT=${ZH_LANE_PORT:-41988}
+PORT=${ZH_LANE_PORT:-41989}
 mkdir -p "$ZH_DIR"
 exec 8>"$ZH_DIR/lane.lock"
 flock -n 8 || exit 0

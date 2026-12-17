@@ -40,7 +40,7 @@ data class LaneStatus(
 
 /** Reads the lane and the local engine over loopback only. */
 object LaneClient {
-    const val LANE_PORT = 41988
+    const val LANE_PORT = 41989
 
     suspend fun laneStatus(port: Int = LANE_PORT): LaneStatus? = withContext(Dispatchers.IO) {
         runCatching {

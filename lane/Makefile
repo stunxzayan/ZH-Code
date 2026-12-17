@@ -7,7 +7,7 @@ zh_lane: zh_lane.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 test: zh_lane
-	sh tests/test_lane.sh
+	python3 tests/test_lane.py
 
 clean:
 	rm -f zh_lane

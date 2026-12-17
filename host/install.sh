@@ -9,7 +9,7 @@ mkdir -p "$ZH_DIR/bin"
 if ! command -v clang++ >/dev/null || ! command -v make >/dev/null || ! command -v flock >/dev/null; then
     command -v pkg >/dev/null || { printf '%s\n' 'Install clang, make, curl and util-linux first.' >&2; exit 1; }
     env -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy -u ALL_PROXY -u all_proxy \
-        pkg install -y clang make curl util-linux
+        pkg install -y clang make curl util-linux python
 fi
 make -C "$ROOT/lane"
 cp "$ROOT/lane/zh_lane" "$ZH_DIR/bin/zh_lane.new"

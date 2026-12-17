@@ -178,7 +178,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                     Text("Setup builds the ZH lane and installs the verified engine. First setup can take several minutes.")
                     Button(onClick = model::installHost, enabled = state.termuxInstalled && state.relayAllowed && !state.busy) { Text("Install / repair host") }
                     OutlinedButton(onClick = model::startHost, enabled = state.termuxInstalled && state.relayAllowed && !state.busy) { Text("Start installed host") }
-                    Text("Diagnostics: engine 127.0.0.1:4097 · lane 127.0.0.1:41988. Detailed stages and logs are in Termux at ~/.zh/status and ~/.zh/serve.log.", style = MaterialTheme.typography.bodySmall)
+                    Text("Diagnostics: engine 127.0.0.1:4097 · lane 127.0.0.1:41989. Detailed stages and logs are in Termux at ~/.zh/status and ~/.zh/serve.log.", style = MaterialTheme.typography.bodySmall)
                 }
                 if (state.engine == EngineHealth.READY) Button(onClick = { chatOpened = true; tab = 0 }) { Text("Start coding") }
                 if (state.message.isNotBlank()) InfoCard("Last operation") { Text(state.message) }

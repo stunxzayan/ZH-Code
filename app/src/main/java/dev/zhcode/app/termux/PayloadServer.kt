@@ -33,7 +33,7 @@ class PayloadServer(context: Context) : AutoCloseable {
                                 if (value < 0) break
                                 request.append(value.toChar())
                             }
-                            val accepted = request.endsWith("\r\n\r\n") && request.substringBefore("\r\n") == "GET $path HTTP/1.1"
+                            val accepted = request.endsWith("\r\n\r\n") && request.toString().substringBefore("\r\n") == "GET $path HTTP/1.1"
                             val body = if (accepted) bytes else ByteArray(0)
                             client.getOutputStream().apply {
                                 write("HTTP/1.1 ${if (accepted) "200 OK" else "404 Not Found"}\r\nContent-Type: application/gzip\r\nContent-Length: ${body.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
