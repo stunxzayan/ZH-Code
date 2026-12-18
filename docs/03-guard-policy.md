@@ -92,6 +92,8 @@ All decisions return a human-readable reason so the UI can display it.
   treated as non-resumable.
 - Resume on re-verification of the same address or on a proof that is not
   newer than the wall.
+- Rotate while a resume POST or just-resumed turn holds the route lease, or
+  resume a held prompt while a hop is pending.
 
 ## 7. Event ingestion and guarded resume
 

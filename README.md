@@ -79,7 +79,9 @@ its ledger, policy state and held-prompt queue. Only a text-only free-limit
 prompt is held. It is replayed only while the engine is ready, the lane is
 idle with a fresh WARP proof matching the tunnel's IPv6 address, and that proof
 is both newer than the wall and for a different address; attachments, agents
-and skills are never silently replayed. A policy `HOP` runs only while the
+and skills are never silently replayed. Resume POSTs and hops are mutually
+exclusive: a pending hop takes priority, and a successful resume holds a 30 s
+live-turn lease. A policy `HOP` runs only while the
 lane is healthy and idle with no active engine session: the guard disconnects
 the tunnel, invalidates the old proof, registers a fresh WARP identity,
 installs and reconnects its config, requests verification, and counts the hop

@@ -81,8 +81,8 @@ source only · `[ ]` planned.
   (`GuardPolicy.kt`) with JVM tests aligned to the Python spec
 - [x] Wall ledger: parse engine SSE/JSON errors + status codes, dedupe by
   session/kind, persist encrypted policy state and queue
-- [~] Guard loop: 3 s status ticks with cooldown, idle/active-session wait,
-  automatic hop worker and proof timeout; live-turn lease still planned
+- [x] Guard loop: 3 s status ticks with cooldown, live-turn lease, resume POST
+  isolation, idle/active-session wait, automatic hop worker and proof timeout
 - [x] Free-limit deadline: stated retry clamp 15 s–3 h, else 00:00 UTC
 - [x] Account-wide detection (retry ≥ 10 min) and ladder pauses
 - [x] Hold/retry queue: resume one text-only prompt after a proven hop to a

@@ -78,6 +78,8 @@ class GuardService : Service() {
     private val hopLock = Any()
     private var hopRequestedAtMs = 0L
     private var rotating = false
+    private var resuming = false
+    private var liveTurnUntilMs = 0L
     private var awaitingHop: AwaitingHop? = null
 
     @Volatile private var latestToken = ""
@@ -227,6 +229,7 @@ class GuardService : Service() {
     private suspend fun maybeResume(engine: EngineHealth, lane: LaneStatus?, token: String, nowMs: Long) {
         if (engine != EngineHealth.READY || token.isEmpty()) return
         if (nowMs < resumeNotBeforeMs) return
+        if (routeBusy(nowMs)) return
         if (!RouteProofGate.isIdle(lane)) return
         val expected = expectedTunnelIpv6OrNull() ?: return
         if (RouteProofGate.resumableSource(lane, expected, nowMs) == null) return
@@ -269,8 +272,28 @@ class GuardService : Service() {
         if (expectedTunnelIpv6OrNull() != finalExpected) return
         runtime.markProven(finalLane.proofAt * 1_000L, source)
         val item = runtime.resumable(before).firstOrNull { it.sessionId !in active } ?: return
-
-        when (GuardEngineActions.resume(token, item)) {
+        val claimed = synchronized(hopLock) {
+            if (rotating || awaitingHop != null || hopRequestedAtMs != 0L || resuming ||
+                System.currentTimeMillis() < liveTurnUntilMs) {
+                false
+            } else {
+                resuming = true
+                true
+            }
+        }
+        if (!claimed) return
+        var outcome: ResumeOutcome? = null
+        try {
+            outcome = GuardEngineActions.resume(token, item)
+        } finally {
+            synchronized(hopLock) {
+                if (outcome == ResumeOutcome.RESUMED) {
+                    liveTurnUntilMs = System.currentTimeMillis() + LIVE_TURN_LEASE_MS
+                }
+                resuming = false
+            }
+        }
+        when (outcome) {
             ResumeOutcome.RESUMED -> {
                 val done = System.currentTimeMillis()
                 runtime.markResumed(listOf(item.sessionId), done)
@@ -307,6 +330,11 @@ class GuardService : Service() {
                 refreshNotification()
             }
         }
+    }
+
+    /** A rotation, a resume POST or the lease of a just-resumed turn owns the route. */
+    private fun routeBusy(nowMs: Long): Boolean = synchronized(hopLock) {
+        rotating || awaitingHop != null || hopRequestedAtMs != 0L || resuming || nowMs < liveTurnUntilMs
     }
 
     private suspend fun readLaneOrNull(): LaneStatus? = try {
@@ -384,6 +412,7 @@ class GuardService : Service() {
             EngineHealth.UNAVAILABLE
         }
         if (engine != EngineHealth.READY) return false
+        if (routeBusy(System.currentTimeMillis())) return false
         val lane = readLaneOrNull() ?: return false
         if (!lane.ok || lane.mode != "warp" || lane.paused || lane.busyConnections != 0L) return false
         if (expectedTunnelIpv6OrNull() == null) return false
@@ -401,7 +430,10 @@ class GuardService : Service() {
         if (!recheck.ok || recheck.mode != "warp" || recheck.paused || recheck.busyConnections != 0L) return false
         if (!tunnelUpOrFalse()) return false
         val requestAt = synchronized(hopLock) {
-            if (rotating || awaitingHop != null || hopRequestedAtMs == 0L) return false
+            if (rotating || awaitingHop != null || resuming || hopRequestedAtMs == 0L ||
+                System.currentTimeMillis() < liveTurnUntilMs) {
+                return false
+            }
             rotating = true
             hopRequestedAtMs
         }
@@ -726,6 +758,7 @@ class GuardService : Service() {
         private const val ROTATION_RETRY_MS = 5_000L
         private const val PENDING_HOP_MAX_AGE_MS = 300_000L
         private const val WARP_CLEANUP_INTERVAL_MS = 300_000L
+        private const val LIVE_TURN_LEASE_MS = 30_000L
 
         fun start(context: Context) {
             val intent = Intent(context, GuardService::class.java)

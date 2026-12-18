@@ -89,6 +89,10 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   proof matching the new IPv6 was checked after rotation began (within 45 s);
   failures/timeouts update persisted `failedHops`/pause state. Reused IPv6 and
   refused route probes fail closed; pending cleanup retries every 5 minutes.
+  A shared route lock keeps resume POSTs and rotations mutually exclusive, a
+  pending hop takes priority over resuming a held prompt, and a successful
+  resume carries a 30 s live-turn lease so a rotation cannot interrupt the
+  just-resumed turn.
 - **Lane proof fields**: `zh_lane` validates the proof `checked_at` and IPv6
   `source` (via `inet_pton`) before exposing `proof_at`/`proof_source`; both
   reset when stale/invalid. Kotlin `LaneStatus` parses integral epoch seconds,
@@ -125,7 +129,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pinned engine version, wrong-password rejection, browser pairing page,
   session creation/list/export/import against the real engine, with no model
   calls or provider credentials.
-- GitHub Actions run `50150764920` / PR run `50150780976` (`db3bc9f`): both
+- GitHub Actions run `50348856582` / PR run `50348870208` (`98cf1cc`): both
   `host` and `android` jobs passed — lane/host/guard tests, Android JVM unit
   tests, release lint, and debug/release APK builds. This increment is
   re-verified on push.
