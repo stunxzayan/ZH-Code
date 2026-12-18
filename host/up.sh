@@ -1,71 +1,28 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# ZH Code - egress lane launcher.
-#
-# Keeps exactly one zh_lane process alive on 127.0.0.1:41988 inside Termux.
-# Called from serve.sh, from the app's relay, and after boot; all three may
-# race, so the lock is an atomic mkdir directory.
-set -u
-
-ZH_DIR="$HOME/.zh"
-BIN="$HOME/zh_lane"
-PORT="${ZH_LANE_PORT:-41988}"
-LOCK="$ZH_DIR/lane.lock"
-LOG="$ZH_DIR/lane.log"
-SRC_URL="${ZH_LANE_URL:-}"
-
-mkdir -p "$ZH_DIR" 2>/dev/null || exit 1
-
+set -eu
+umask 077
+ZH_HOME=${ZH_HOME:-$HOME}
+ZH_DIR="$ZH_HOME/.zh"
+BIN="$ZH_DIR/bin/zh_lane"
+PORT=${ZH_LANE_PORT:-41989}
+mkdir -p "$ZH_DIR"
+exec 8>"$ZH_DIR/lane.lock"
+flock -n 8 || exit 0
 lane_up() {
-    curl -s --max-time 3 -o /dev/null "http://127.0.0.1:$PORT/__zh/status" 2>/dev/null
+    env -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy -u ALL_PROXY -u all_proxy \
+        curl --noproxy '*' --fail -s --max-time 2 "http://127.0.0.1:$PORT/__zh/status" |
+        grep -q '"name":"zh_lane"'
 }
-
-# Already healthy: nothing to do.
 lane_up && exit 0
-
-# One launcher at a time. A lock older than 180 s is stale.
-if ! mkdir "$LOCK" 2>/dev/null; then
-    now=$(date +%s)
-    mtime=$(stat -c %Y "$LOCK" 2>/dev/null || echo 0)
-    if [ $((now - mtime)) -gt 180 ]; then
-        rmdir "$LOCK" 2>/dev/null
-        mkdir "$LOCK" 2>/dev/null || exit 0
-    else
-        exit 0
-    fi
-fi
-trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM HUP
-
-# Binary present: give a slow start a few chances before replacing anything.
-if [ -x "$BIN" ] || [ -f "$BIN" ]; then
-    chmod 700 "$BIN" 2>/dev/null
+[ -x "$BIN" ] || { printf '%s\n' 'No ZH lane binary; run the host installer.' >&2; exit 1; }
+# No pkill, process scans, or downloading executable bytes from an arbitrary URL.
+ZH_HOME="$ZH_HOME" setsid "$BIN" "$PORT" >>"$ZH_DIR/lane.log" 2>&1 </dev/null 8>&- &
+printf '%s\n' "$!" >"$ZH_DIR/lane.pid"
+i=0
+while [ "$i" -lt 20 ]; do
     lane_up && exit 0
-    sleep 1
-    lane_up && exit 0
-    pkill -f 'zh_lane' 2>/dev/null
-    sleep 1
-    setsid "$BIN" "$PORT" >>"$LOG" 2>&1 </dev/null &
-    sleep 2
-    lane_up && exit 0
-fi
-
-# No usable binary. Fetch a replacement without deleting the old copy until
-# the new file has been downloaded to a temporary path.
-if [ -n "$SRC_URL" ]; then
-    echo "zh_code: lane missing - downloading $(date +%T)" >>"$LOG"
-    TMP="$BIN.new"
-    curl -L --retry 3 --retry-all-errors --noproxy '*' -o "$TMP" "$SRC_URL" >>"$LOG" 2>&1
-    if [ -s "$TMP" ]; then
-        chmod 700 "$TMP" 2>/dev/null
-        pkill -f 'zh_lane' 2>/dev/null
-        sleep 1
-        mv -f "$TMP" "$BIN"
-        setsid "$BIN" "$PORT" >>"$LOG" 2>&1 </dev/null &
-        sleep 2
-        lane_up && exit 0
-    else
-        rm -f "$TMP"
-    fi
-fi
-
-echo "zh_code: lane unavailable (build it with 'make' in lane/ and copy it to \$HOME/zh_lane)" >>"$LOG"
+    i=$((i + 1))
+    sleep 0.2
+done
+printf '%s\n' 'ZH lane failed its HTTP identity check.' >&2
 exit 1

@@ -48,6 +48,50 @@ class ClassifyTests(unittest.TestCase):
         wall = g.classify_response(payload)
         self.assertFalse(wall.account_wide)
 
+    def test_nested_list_and_chatgpt_are_classified(self):
+        payload = [{"error": {"message": "Free usage limit reached", "retryAfter": 3600}}]
+        wall = g.classify_response(payload)
+        self.assertEqual(wall.kind, g.WallKind.FREE)
+        self.assertEqual(wall.retry_after_ms, 3_600_000)
+        self.assertTrue(wall.account_wide)
+        chatgpt = g.classify_response({"error": {"message": "ChatGPT subscription limit reached"}})
+        self.assertEqual(chatgpt.kind, g.WallKind.CHATGPT)
+    def test_typed_provider_errors_are_classified(self):
+        free = g.classify_response({"error": {"type": "provider.free-limit", "message": "limit"}})
+        self.assertEqual(free.kind, g.WallKind.FREE)
+        self.assertTrue(free.address_scoped)
+        model_budget = g.classify_response({"error": {"type": "provider.model-budget-limit", "message": "limit"}})
+        self.assertEqual(model_budget.kind, g.WallKind.BUDGET)
+        self.assertTrue(model_budget.per_model)
+        account_budget = g.classify_response({"error": {"type": "provider.budget-limit", "message": "limit"}})
+        self.assertEqual(account_budget.kind, g.WallKind.BUDGET)
+        self.assertFalse(account_budget.per_model)
+        self.assertEqual(g.classify_response({"error": {"type": "provider.go-limit", "message": "limit"}}).kind, g.WallKind.GO)
+        self.assertEqual(g.classify_response({"error": {"type": "provider.rate-limit", "message": "limit"}}).kind, g.WallKind.RATE)
+        self.assertEqual(g.classify_response({"error": {"type": "provider.chatgpt-limit", "message": "limit"}}).kind, g.WallKind.CHATGPT)
+
+    def test_provider_quota_body_shapes_are_narrowed(self):
+        quota_free = g.classify_response({
+            "type": "provider.quota",
+            "message": "x",
+            "response": {"body": json.dumps({"error": {"type": "FreeUsageLimitError"}})},
+        })
+        self.assertEqual(quota_free.kind, g.WallKind.FREE)
+        self.assertTrue(quota_free.address_scoped)
+
+        quota_budget = g.classify_response({
+            "type": "provider.quota",
+            "message": "x",
+            "response": {"body": json.dumps({"coverage": "models", "type": "BudgetLimitError"})},
+        })
+        self.assertEqual(quota_budget.kind, g.WallKind.BUDGET)
+        self.assertTrue(quota_budget.per_model)
+        self.assertFalse(quota_budget.address_scoped)
+
+        quota_other = g.classify_response({"type": "provider.quota", "message": "x"})
+        self.assertEqual(quota_other.kind, g.WallKind.OTHER)
+        self.assertFalse(quota_other.address_scoped)
+
 
 class PolicyTests(unittest.TestCase):
     def test_two_hops_then_pause(self):

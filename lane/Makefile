@@ -7,9 +7,12 @@ zh_lane: zh_lane.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 test: zh_lane
-	sh tests/test_lane.sh
+	python3 tests/test_lane.py
+
+fuzz: zh_lane
+	ZH_LANE_FUZZ_ITERS=2000 python3 tests/test_lane.py LaneTests.test_request_parser_fuzz_keeps_lane_alive
 
 clean:
 	rm -f zh_lane
 
-.PHONY: all test clean
+.PHONY: all test fuzz clean
