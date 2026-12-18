@@ -73,7 +73,7 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `vpn/WarpManager.kt` | Identity lifecycle, validated spare consume/reserve, burn checks, cleanup |
 | `termux/TermuxRelay.kt`, `termux/PayloadServer.kt` | Host bundle handoff and commands |
 | `lane/LaneClient.kt` | Loopback-only lane status probe with canonical proof fields |
-| `guard/Wall.kt`, `guard/GuardPolicy.kt` | Wall/body/typed-error classifier and pure bounded rotation policy |
+| `guard/GuardPolicy.kt`, `guard/GuardCard.kt` | Pure bounded rotation policy and solid/parked/runway guard card projection (wall type, reason, next action) |
 | `guard/GuardEventParser.kt`, `guard/GuardRuntime.kt` | Real/legacy engine event extraction, dedupe, policy state, hold wiring |
 | `guard/WallLedger.kt`, `guard/GuardStateStore.kt`, `guard/ResumeQueue.kt` | Encrypted bounded ledger, policy state and held-prompt queue |
 | `guard/PromptHistory.kt`, `guard/RouteProofGate.kt`, `guard/Ipv6Text.kt` | Text-only latest-prompt extraction, proof/idle/address gate, RFC 5952 normalization |

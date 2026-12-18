@@ -97,7 +97,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 133 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 142 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -111,6 +111,14 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pending hop takes priority over resuming a held prompt, and a successful
   resume carries a 30 s live-turn lease so a rotation cannot interrupt the
   just-resumed turn.
+- **Guard card**: `GuardCardBuilder` projects measured status into one of
+  three postures: `solid` (verified route, tunnel up, WARP lane healthy),
+  `parked` (guard stopped, active wall pause/cooldown, or unverified route) or
+  `runway` (hop queued/rotating/awaiting proof). The card carries the wall
+  type label, the measured reason and an explicit next action, with countdowns
+  for bounded waits; the Guard tab renders it above the route diagnostics.
+  `GuardService` refreshes it on every status update (tunnel/lane/proof flags,
+  decision deadline, queued hop state).
 - **Update verification primitives**: `UpdateManifest` strictly validates
   schema/package/integral version and size, version name, release notes and a
   pinned `github.com/stunxzayan/ZH-Code/releases/download/.../zh-code-*.apk`
@@ -147,8 +155,8 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 133/133
-  passing (`GuardPolicyTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 142/142
+  passing (`GuardPolicyTest`, `GuardCardTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,
   `SseParserTest`, `RotationOrchestratorTest`, `WarpClientTest` with a fake

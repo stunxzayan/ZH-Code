@@ -103,7 +103,8 @@ source only · `[ ]` planned.
 - [x] Totals: per-host connection counters in status (no payload logging)
 
 ## 7. UI polish
-- [ ] Full guard card: solid/parked/runway, wall type, reason, next action
+- [x] Full guard card: solid/parked/runway, wall type, reason, next action
+  (`GuardCardBuilder`, pure JVM-tested projection shown in the Guard tab)
 - [ ] Repair (one tap): disconnect → new keys → reconnect → refresh → verify
 - [~] Diagnostics: engine/lane status, host stage and download progress,
   tunnel proof status

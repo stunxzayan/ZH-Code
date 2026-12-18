@@ -120,6 +120,16 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
             }
             if (tab == 1) Panel {
                 Text("Guard", style = MaterialTheme.typography.headlineSmall)
+                InfoCard("Guard card") {
+                    Text(guard.card.headline, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${guard.card.wallTypeLabel} · free hops ${guard.hopsSpent}/2",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(guard.card.reason, style = MaterialTheme.typography.bodySmall)
+                    Text("Next: ${guard.card.nextAction}", style = MaterialTheme.typography.bodyMedium)
+                }
                 InfoCard("Route") {
                     Text(if (!state.tunnel.up) "Tunnel disconnected" else if (state.lane?.tunnelVerified == true) "WARP egress verified · proof expires after two minutes" else "WireGuard connected · egress unverified")
                     Text("Received ${state.tunnel.received} B · sent ${state.tunnel.sent} B")

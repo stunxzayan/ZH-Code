@@ -26,7 +26,7 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **13 tests pass** |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **21 host/release tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop, automatic hop orchestration, bounded handshake keeper recovery, authenticated WebView, session backup, verified update downloader) | **133 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop and solid/parked/runway guard card, automatic hop orchestration, bounded handshake keeper recovery, authenticated WebView, session backup, verified update downloader) | **142 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 | [`release/`](release/) | Tag-to-version mapping and strict `latest.json` manifest generator for signed GitHub Releases | **7 tests pass** |
 
 ## Quickstart (Termux)
@@ -105,10 +105,10 @@ IPv6 and `/64`, 24 h) so a reused address is rejected.
 
 ## Status
 
-- Verified locally: lane 13 tests, host 21 tests, guard 18 tests, 133 Kotlin
+- Verified locally: lane 13 tests, host 21 tests, guard 18 tests, 142 Kotlin
   JVM tests (WARP client/config/manager/spare pool/burn book/store codec,
   tunnel handshake health and keeper policy, SSE
-  and event parsing, guard policy, ledger/runtime/state store, resume queue,
+  and event parsing, guard policy, guard card projection, ledger/runtime/state store, resume queue,
   proof gate, IPv6 canonicalization, prompt filtering, lane proof fields and
   per-host totals, rotation orchestration, update manifest/download
   verification), a live WARP

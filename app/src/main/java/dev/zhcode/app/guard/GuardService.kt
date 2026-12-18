@@ -57,6 +57,12 @@ data class GuardRuntimeStatus(
     val hopsSpent: Int = 0,
     val windowResetAtMs: Long = 0L,
     val hopState: String = "",
+    val decisionUntilMs: Long = 0L,
+    val hopActive: Boolean = false,
+    val tunnelUp: Boolean = false,
+    val laneHealthy: Boolean = false,
+    val routeVerified: Boolean = false,
+    val card: GuardCard = GuardCardBuilder.build(GuardCardInput(), 0L),
     val keeperState: String = "",
     val lastError: String? = null,
 )
@@ -171,17 +177,22 @@ class GuardService : Service() {
                 latestLane = lane
                 latestEngine = engine
                 runtime.tick(now)
-                handleProof(lane, now)
+                val routeVerified = handleProof(lane, now)
                 checkAwaitingHop(lane, now)
                 val snapshot = runtime.snapshot(now)
                 val resumableCount = runtime.resumable(now).size
                 val state = runtime.state()
+                val tunnelUp = tunnelUpOrFalse()
+                val laneHealthy = lane?.ok == true && lane.mode == "warp" && !lane.paused
                 updateStatus {
                     it.copy(
                         heldCount = snapshot.held.size,
                         resumableCount = resumableCount,
                         hopsSpent = state.freeHopsSpent,
                         windowResetAtMs = state.windowResetAtMs,
+                        tunnelUp = tunnelUp,
+                        laneHealthy = laneHealthy,
+                        routeVerified = routeVerified,
                     )
                 }
                 val up = lane?.ok == true && engine == EngineHealth.READY
@@ -220,10 +231,10 @@ class GuardService : Service() {
         false
     }
 
-    private suspend fun handleProof(lane: LaneStatus?, nowMs: Long) {
-        val status = lane ?: return
-        val expected = expectedTunnelIpv6OrNull() ?: return
-        val source = RouteProofGate.verifiedSource(status, expected, nowMs) ?: return
+    private suspend fun handleProof(lane: LaneStatus?, nowMs: Long): Boolean {
+        val status = lane ?: return false
+        val expected = expectedTunnelIpv6OrNull() ?: return false
+        val source = RouteProofGate.verifiedSource(status, expected, nowMs) ?: return false
         val proofAtMs = status.proofAt * 1_000L
         if (runtime.markProven(proofAtMs, source)) {
             updateStatus {
@@ -234,6 +245,7 @@ class GuardService : Service() {
                 )
             }
         }
+        return true
     }
 
     private suspend fun maybeResume(engine: EngineHealth, lane: LaneStatus?, token: String, nowMs: Long) {
@@ -382,6 +394,8 @@ class GuardService : Service() {
             if (hopRequestedAtMs != 0L) return
             hopRequestedAtMs = nowMs
         }
+        updateStatus { it.copy(hopState = "Hop queued; waiting for an idle route") }
+        refreshNotification()
         rotationSignals.trySend(Unit)
     }
 
@@ -515,6 +529,7 @@ class GuardService : Service() {
             updateStatus {
                 it.copy(
                     hopState = "Route proven · ${awaiting.expectedIpv6}",
+                    routeVerified = true,
                     lastError = null,
                 )
             }
@@ -923,6 +938,7 @@ class GuardService : Service() {
                         resumableCount = runtime.resumable(now).size,
                         hopsSpent = state.freeHopsSpent,
                         windowResetAtMs = state.windowResetAtMs,
+                        decisionUntilMs = decision.untilMs,
                         lastError = note ?: it.lastError,
                     )
                 }
@@ -955,8 +971,37 @@ class GuardService : Service() {
         runCatching { updateNotification(text) }
     }
 
+    private fun hopActiveNow(): Boolean = synchronized(hopLock) {
+        rotating || awaitingHop != null || hopRequestedAtMs != 0L
+    }
+
     private fun updateStatus(block: (GuardRuntimeStatus) -> GuardRuntimeStatus) {
-        mutableStatus.update(block)
+        mutableStatus.update { current ->
+            val next = block(current)
+            val hopActive = hopActiveNow()
+            val now = System.currentTimeMillis()
+            val card = GuardCardBuilder.build(
+                GuardCardInput(
+                    watching = mutableRunning.value,
+                    routeVerified = next.routeVerified,
+                    tunnelUp = next.tunnelUp,
+                    laneHealthy = next.laneHealthy,
+                    wallType = next.wallType,
+                    decision = next.decision,
+                    reason = next.reason,
+                    decisionUntilMs = next.decisionUntilMs,
+                    hopActive = hopActive,
+                    hopState = next.hopState,
+                    keeperState = next.keeperState,
+                    heldCount = next.heldCount,
+                    resumableCount = next.resumableCount,
+                    hopsSpent = next.hopsSpent,
+                    lastError = next.lastError,
+                ),
+                now,
+            )
+            next.copy(hopActive = hopActive, card = card)
+        }
     }
 
     private fun startForegroundCompat(notification: Notification) {
