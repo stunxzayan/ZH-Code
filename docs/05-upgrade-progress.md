@@ -151,10 +151,13 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pinned engine version, wrong-password rejection, browser pairing page,
   session creation/list/export/import against the real engine, with no model
   calls or provider credentials.
-- GitHub Actions run `50353500376` / PR run `50353512220` (`aecf0e3`): both
-  `host` and `android` jobs passed — lane/host/guard tests, Android JVM unit
-  tests, release lint, and debug/release APK builds. This increment is
-  re-verified on push.
+- GitHub Actions run `50359043667` / PR run `50359065559` (`43f6a99`): both
+  `host` and `android` jobs passed — lane (13 tests), host (14) and guard (18)
+  tests, Android JVM unit tests (125), release lint, and debug/release APK
+  builds. Earlier increments were also green: `46b35a9` (runs `50355623463` /
+  `50355631937`, keeper recovery) and `aecf0e3` (runs `50353500376` /
+  `50353512220`, handshake diagnostics).
+- `git diff --check` clean; lane build with `-Wall -Wextra` warning-free.
 
 ## Remaining before a complete ZappCode replacement
 
