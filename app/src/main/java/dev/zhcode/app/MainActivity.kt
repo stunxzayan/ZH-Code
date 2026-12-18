@@ -32,6 +32,7 @@ import dev.zhcode.app.engine.EngineHealth
 import dev.zhcode.app.engine.EngineWebView
 import dev.zhcode.app.guard.GuardService
 import dev.zhcode.app.termux.TermuxRelay
+import dev.zhcode.app.vpn.TunnelKeeper
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -122,6 +123,13 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                 InfoCard("Route") {
                     Text(if (!state.tunnel.up) "Tunnel disconnected" else if (state.lane?.tunnelVerified == true) "WARP egress verified · proof expires after two minutes" else "WireGuard connected · egress unverified")
                     Text("Received ${state.tunnel.received} B · sent ${state.tunnel.sent} B")
+                    val tunnelHealth = TunnelKeeper.evaluate(
+                        state.tunnel.up,
+                        state.tunnel.lastHandshakeAtMs,
+                        state.tunnel.connectedAtMs,
+                        System.currentTimeMillis(),
+                    )
+                    Text(tunnelHealth.label, style = MaterialTheme.typography.bodySmall)
                     Text("A handshake or an open proxy port alone does not prove the provider route.", style = MaterialTheme.typography.bodySmall)
                     if (state.warpRegistered) {
                         val identityText = buildString {

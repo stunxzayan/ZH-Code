@@ -58,6 +58,10 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   one validated spare only while the engine is ready, the WARP lane is idle
   and the tunnel is up with no active session. The guard tab can register
   automatically when idle/disconnected and shows saved, spare and burn status.
+  `TunnelController.snapshot()` now reads the peer's last WireGuard handshake
+  timestamp and connect time; `TunnelKeeper` classifies the route card state
+  as fresh (≤ 135 s), stale, no handshake since connect (≥ 180 s) or
+  handshaking without ever treating it as egress proof.
 - **Kotlin guard policy**: `GuardPolicy.kt` ports the Python constants,
   state, cooldown/backoff, account-wide/free ladder, per-model budget, free
   window deadline (`window_reset_at_ms`/`poll`) and UTC-midnight helpers;
@@ -84,7 +88,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 116 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 121 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -116,13 +120,13 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 116/116
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 121/121
   passing (`GuardPolicyTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,
   `SseParserTest`, `RotationOrchestratorTest`, `WarpClientTest` with a fake
   loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, `WarpPoolTest`,
-  plus existing engine contract/session tests). Malformed persistence documents
+  `TunnelKeeperTest`, plus existing engine contract/session tests). Malformed persistence documents
   and attachment fields fail closed; legacy held entries without an address
   are retained but never resumable, and encrypted persistence boundaries are
   tested through in-memory fakes.
@@ -134,15 +138,17 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pinned engine version, wrong-password rejection, browser pairing page,
   session creation/list/export/import against the real engine, with no model
   calls or provider credentials.
-- GitHub Actions run `50348856582` / PR run `50348870208` (`98cf1cc`): both
+- GitHub Actions run `50352628161` / PR run `50352638688` (`872ac99`): both
   `host` and `android` jobs passed — lane/host/guard tests, Android JVM unit
   tests, release lint, and debug/release APK builds. This increment is
   re-verified on push.
 
 ## Remaining before a complete ZappCode replacement
 
-- Handshake keeper, live handshake diagnostics and hot swap without tearing
-  down the TUN; automatic registration/build/cleanup, spare pool with burn
-  book, guard decision/ingestion/resume and policy-HOP rotation now exist.
+- Handshake-driven keeper actions, stale-handshake diagnostics in the guard
+  service and hot swap without tearing down the TUN; automatic
+  registration/build/cleanup, spare pool with burn book, guard
+  decision/ingestion/resume, policy-HOP rotation and route-card handshake
+  diagnostics now exist.
 - Signed release APK and update feed; physical-device end-to-end test with
   Termux and WireGuard-Go (this environment has no Android device/SDK).

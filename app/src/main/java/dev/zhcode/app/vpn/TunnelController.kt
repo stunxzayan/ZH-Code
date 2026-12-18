@@ -10,12 +10,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-data class TunnelSnapshot(val up: Boolean = false, val received: Long = 0, val sent: Long = 0)
-
 class TunnelController private constructor(context: Context) {
     private val backend = GoBackend(context.applicationContext)
     private val mutex = Mutex()
     private val storage = SecureConfig(context)
+    @Volatile private var connectedAtMs = 0L
     private val tunnel = object : Tunnel {
         override fun getName() = "zh-code"
         override fun onStateChange(newState: Tunnel.State) { /* State is read from the backend, never assumed. */ }
@@ -48,15 +47,33 @@ class TunnelController private constructor(context: Context) {
     }
 
     suspend fun connect() = withContext(Dispatchers.IO) {
-        mutex.withLock { backend.setState(tunnel, Tunnel.State.UP, Config.parse(storage.load().byteInputStream())) }
+        mutex.withLock {
+            backend.setState(tunnel, Tunnel.State.UP, Config.parse(storage.load().byteInputStream()))
+            connectedAtMs = System.currentTimeMillis()
+        }
     }
     suspend fun disconnect() = withContext(Dispatchers.IO) {
-        mutex.withLock { backend.setState(tunnel, Tunnel.State.DOWN, null) }
+        mutex.withLock {
+            backend.setState(tunnel, Tunnel.State.DOWN, null)
+            connectedAtMs = 0L
+        }
     }
     suspend fun snapshot(): TunnelSnapshot = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (backend.getState(tunnel) != Tunnel.State.UP) TunnelSnapshot()
-            else backend.getStatistics(tunnel).let { TunnelSnapshot(true, it.totalRx(), it.totalTx()) }
+            if (backend.getState(tunnel) != Tunnel.State.UP) {
+                TunnelSnapshot()
+            } else {
+                val config = Config.parse(storage.load().byteInputStream())
+                val statistics = backend.getStatistics(tunnel)
+                val peer = config.peers.firstOrNull()?.publicKey?.let { statistics.peer(it) }
+                TunnelSnapshot(
+                    up = true,
+                    received = statistics.totalRx(),
+                    sent = statistics.totalTx(),
+                    lastHandshakeAtMs = peer?.latestHandshakeEpochMillis() ?: 0L,
+                    connectedAtMs = connectedAtMs,
+                )
+            }
         }
     }
 

@@ -65,7 +65,7 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `engine/EngineWebView.kt` | Loopback-only WebView with HTTP auth for the device token |
 | `engine/SessionTransfer.kt` | Session list, transcript validation, export/import API |
 | `engine/DeviceIdentity.kt` | Per-install 64-hex token in app-private storage |
-| `vpn/TunnelController.kt` | WireGuard-Go state and Termux-only config import |
+| `vpn/TunnelController.kt`, `vpn/TunnelKeeper.kt` | WireGuard-Go state, Termux-only config import, tx/rx + handshake counters and freshness evaluation |
 | `vpn/SecureConfig.kt` | Android Keystore-encrypted storage (tunnel, WARP identity) |
 | `vpn/WarpIdentity.kt` | Strict WARP identity validation and wg-quick config builder |
 | `vpn/WarpClient.kt` | Bounded `POST /reg` and bearer-authenticated `DELETE /reg/{id}` client |
@@ -94,8 +94,11 @@ prompts, resumes at most one held text-only prompt only after fresh idle
 lane proof for a different tunnel address while the session is inactive, and
 executes a policy `HOP` while the lane is idle with no active session by
 consuming a spare or registering a fresh WARP identity, reconnecting and
-waiting for a fresh proof of the new address. Still planned: handshake keeper
-and hot swap without tearing down the TUN (see roadmap).
+waiting for a fresh proof of the new address. The route card also evaluates
+the backend's last WireGuard handshake timestamp and tx/rx counters
+(`TunnelKeeper`), marking handshakes fresh, stale or missing since connect;
+this never substitutes for egress proof. Still planned: handshake-driven
+keeper actions and hot swap without tearing down the TUN (see roadmap).
 
 ### 2.2 Termux side (`host/`, `lane/`)
 
@@ -182,7 +185,9 @@ IPv6 source in WARP mode).
    their `/64` stay in an encrypted 24 h burn book (max 200) and reused
    addresses are deleted instead of selected. A global `/48` poison is
    deliberately not used because WARP shares that prefix across clients.
-   Handshake keeper and hot swap without a tunnel teardown remain planned.
+   Handshake health and tx/rx counters are exposed in the route card; stale
+   handshakes do not trigger unsolicited hops. Handshake-driven keeper actions
+   and hot swap without a tunnel teardown remain planned.
 
 ## 5. Security and correctness choices for ZH Code
 

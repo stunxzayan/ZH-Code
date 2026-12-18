@@ -56,7 +56,9 @@ source only · `[ ]` planned.
   fresh identity → import/connect → verify; counts success only on a fresh
   proof for the new IPv6 within 45 s and reports failures/timeouts to policy
 - [ ] Hot swap: rebuild config without tearing down the TUN; rekey budget
-- [ ] Keeper loop: handshake/tx-rx counters, proof before rotation counts
+- [~] Keeper loop: tx/rx counters and handshake freshness diagnostics are
+  wired; handshake-driven keeper actions, stale-handshake repair and proof
+  before rotation counts remain planned
 
 ## 4. WARP registration + pool
 - [x] X25519 keygen via WireGuard-Go `KeyPair` (in-memory)
