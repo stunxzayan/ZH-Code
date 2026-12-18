@@ -527,9 +527,9 @@ class GuardService : Service() {
     private inner class AndroidRotationIo : RotationIo {
         override suspend fun registerFresh(): WarpIdentity = warp.registerFresh()
         override suspend fun expectedIpv6(): String? = tunnel.expectedIpv6()
-        override suspend fun disconnect() = tunnel.disconnect()
-        override suspend fun importConfig(text: String) = tunnel.importConfig(text)
-        override suspend fun connect() = tunnel.connect()
+        override suspend fun disconnect() { tunnel.disconnect() }
+        override suspend fun importConfig(text: String) { tunnel.importConfig(text) }
+        override suspend fun connect() { tunnel.connect() }
         override suspend fun invalidateProof() {
             check(TermuxRelay.control(this@GuardService, "invalidate-proof")) {
                 "Termux command permission is required"
