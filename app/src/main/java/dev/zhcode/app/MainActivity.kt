@@ -167,6 +167,11 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                         }, enabled = state.hasTunnel && !state.tunnel.up && !state.busy) { Text("Connect") }
                         OutlinedButton(onClick = model::disconnectTunnel, enabled = state.tunnel.up && !state.busy) { Text("Disconnect") }
                     }
+                    OutlinedButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        GuardService.repair(context)
+                    }, enabled = state.tunnel.up && state.lane?.mode == "warp" && state.engine == EngineHealth.READY && !state.busy) { Text("Repair route (fresh WARP address)") }
+                    Text("One-tap repair disconnects, registers a fresh WARP identity, reconnects and waits for a fresh route proof. It pauses while a turn is active and does not spend free-hop budget.", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = model::verifyTunnel, enabled = state.tunnel.up && state.lane?.mode == "warp" && !state.busy) { Text("Verify egress") }
                 }
                 InfoCard("Lane") {

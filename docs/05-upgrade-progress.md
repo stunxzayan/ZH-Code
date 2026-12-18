@@ -110,7 +110,8 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   A shared route lock keeps resume POSTs and rotations mutually exclusive, a
   pending hop takes priority over resuming a held prompt, and a successful
   resume carries a 30 s live-turn lease so a rotation cannot interrupt the
-  just-resumed turn.
+  just-resumed turn. Manual one-tap repair uses the same lock and waits for
+  proof, but does not spend the policy hop budget.
 - **Guard card**: `GuardCardBuilder` projects measured status into one of
   three postures: `solid` (verified route, tunnel up, WARP lane healthy),
   `parked` (guard stopped, active wall pause/cooldown, or unverified route) or
@@ -119,6 +120,14 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   for bounded waits; the Guard tab renders it above the route diagnostics.
   `GuardService` refreshes it on every status update (tunnel/lane/proof flags,
   decision deadline, queued hop state).
+- **One-tap repair**: `GuardService.repair()` starts the foreground guard if
+  needed and queues a conflated repair request. `manualRepair()` reuses
+  `RotationOrchestrator` under the same route lock as automatic hops/resumes
+  (disconnect, invalidate proof, fresh WARP identity or parked spare,
+  install/connect, request verify) and waits for a fresh proof. It requires
+  engine READY, a healthy idle WARP lane, tunnel up and no active session;
+  repairs never consume or reset the free-hop budget, and failures are shown
+  in the guard card.
 - **Update verification primitives**: `UpdateManifest` strictly validates
   schema/package/integral version and size, version name, release notes and a
   pinned `github.com/stunxzayan/ZH-Code/releases/download/.../zh-code-*.apk`

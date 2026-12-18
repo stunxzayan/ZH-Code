@@ -26,7 +26,7 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **13 tests pass** |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **21 host/release tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop and solid/parked/runway guard card, automatic hop orchestration, bounded handshake keeper recovery, authenticated WebView, session backup, verified update downloader) | **142 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop and solid/parked/runway guard card, automatic hop orchestration, one-tap fail-closed repair, bounded handshake keeper recovery, authenticated WebView, session backup, verified update downloader) | **142 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 | [`release/`](release/) | Tag-to-version mapping and strict `latest.json` manifest generator for signed GitHub Releases | **7 tests pass** |
 
 ## Quickstart (Termux)
@@ -88,7 +88,9 @@ the tunnel, invalidates the old proof, prefers a validated parked WARP spare
 or registers a fresh identity, installs and reconnects its config, requests
 verification, and counts the hop only after a fresh proof for the new address
 arrives. Every active address enters a bounded encrypted burn book (exact
-IPv6 and `/64`, 24 h) so a reused address is rejected.
+IPv6 and `/64`, 24 h) so a reused address is rejected. A one-tap repair runs
+the same fail-closed rotation under the shared route lock while idle, then
+waits for a fresh proof; it never spends the policy hop budget.
 
 ## Principles
 

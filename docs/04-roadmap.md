@@ -105,7 +105,9 @@ source only · `[ ]` planned.
 ## 7. UI polish
 - [x] Full guard card: solid/parked/runway, wall type, reason, next action
   (`GuardCardBuilder`, pure JVM-tested projection shown in the Guard tab)
-- [ ] Repair (one tap): disconnect → new keys → reconnect → refresh → verify
+- [x] Repair (one tap): under the shared route lock, disconnect → fresh WARP
+  keys → reconnect → request verification; waits for proof without spending
+  policy hop budget
 - [~] Diagnostics: engine/lane status, host stage and download progress,
   tunnel proof status
 - [~] Chat/workbench via engine WebView; session export/import

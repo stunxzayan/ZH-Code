@@ -94,6 +94,8 @@ All decisions return a human-readable reason so the UI can display it.
   newer than the wall.
 - Rotate while a resume POST or just-resumed turn holds the route lease, or
   resume a held prompt while a hop is pending.
+- Count a manual repair against the free-hop budget, or start one while a
+  session is active or the lane is busy.
 
 ## 7. Event ingestion and guarded resume
 

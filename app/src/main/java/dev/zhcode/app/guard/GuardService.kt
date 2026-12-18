@@ -84,8 +84,13 @@ class GuardService : Service() {
     private lateinit var events: Channel<GuardWallEvent>
     private lateinit var resumeSignals: Channel<Unit>
     private lateinit var rotationSignals: Channel<Unit>
+    private lateinit var repairSignals: Channel<Unit>
 
-    private data class AwaitingHop(val expectedIpv6: String, val startedAtMs: Long)
+    private data class AwaitingHop(
+        val expectedIpv6: String,
+        val startedAtMs: Long,
+        val countsHop: Boolean = true,
+    )
     private val hopLock = Any()
     private var hopRequestedAtMs = 0L
     private var rotating = false
@@ -131,11 +136,13 @@ class GuardService : Service() {
         events = Channel(capacity = 64)
         resumeSignals = Channel(Channel.CONFLATED)
         rotationSignals = Channel(Channel.CONFLATED)
+        repairSignals = Channel(Channel.CONFLATED)
         warp = WarpProvider.get(applicationContext)
         orchestrator = RotationOrchestrator(AndroidRotationIo())
         scope.launch { runWallWorker() }
         scope.launch { runResumeWorker() }
         scope.launch { runRotationWorker() }
+        scope.launch { runRepairWorker() }
         scope.launch { runWarpCleanupLoop() }
         scope.launch { runSpareKeeperLoop() }
         scope.launch { runTunnelKeeperLoop() }
@@ -144,9 +151,12 @@ class GuardService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_REPAIR -> repairSignals.trySend(Unit)
         }
         return START_NOT_STICKY
     }
@@ -156,6 +166,7 @@ class GuardService : Service() {
         if (::events.isInitialized) events.close()
         if (::resumeSignals.isInitialized) resumeSignals.close()
         if (::rotationSignals.isInitialized) rotationSignals.close()
+        if (::repairSignals.isInitialized) repairSignals.close()
         mutableRunning.value = false
         updateStatus { it.copy(eventStream = "Stopped") }
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -373,6 +384,155 @@ class GuardService : Service() {
         resumeBackoffMs = minOf(resumeBackoffMs * 2, RESUME_MAX_BACKOFF_MS)
     }
 
+    private suspend fun runRepairWorker() {
+        for (ignored in repairSignals) {
+            try {
+                manualRepair()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateStatus {
+                    it.copy(
+                        hopState = "Repair failed: ${error.message?.take(160) ?: "unexpected error"}",
+                        lastError = error.message?.take(160) ?: "Repair failed",
+                    )
+                }
+                refreshNotification()
+            }
+        }
+    }
+
+    /**
+     * One-tap manual repair: under the same route lock as automatic hops and
+     * resumes, disconnect, invalidate proof, register a fresh WARP identity,
+     * install/connect its config and request verification. It waits for a
+     * fresh proof like a hop but never consumes or resets the policy hop
+     * budget. Only runs for an existing WARP tunnel while engine-ready, idle
+     * and with no active session.
+     */
+    private suspend fun manualRepair() {
+        val token = DeviceIdentity.token(this)
+        if (token.isEmpty()) {
+            updateStatus { it.copy(hopState = "Repair deferred: device token unavailable") }
+            refreshNotification()
+            return
+        }
+        val engine = try {
+            EngineClient.health(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            EngineHealth.UNAVAILABLE
+        }
+        if (engine != EngineHealth.READY) {
+            updateStatus { it.copy(hopState = "Repair deferred: engine is ${engine.label}") }
+            refreshNotification()
+            return
+        }
+        if (routeBusy(System.currentTimeMillis())) {
+            updateStatus { it.copy(hopState = "Repair deferred: another route change is in progress") }
+            refreshNotification()
+            return
+        }
+        val lane = readLaneOrNull()
+        if (lane == null || !lane.ok || lane.mode != "warp" || lane.paused || lane.busyConnections != 0L) {
+            updateStatus { it.copy(hopState = "Repair deferred: lane must be healthy, idle and in WARP mode") }
+            refreshNotification()
+            return
+        }
+        if (expectedTunnelIpv6OrNull() == null) {
+            updateStatus { it.copy(hopState = "Repair deferred: no WARP tunnel address is saved") }
+            refreshNotification()
+            return
+        }
+        if (!tunnelUpOrFalse()) {
+            updateStatus { it.copy(hopState = "Repair deferred: connect the WARP tunnel first") }
+            refreshNotification()
+            return
+        }
+        val active = try {
+            GuardEngineActions.activeSessions(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            updateStatus { it.copy(hopState = "Repair deferred: could not check active sessions") }
+            refreshNotification()
+            return
+        }
+        if (active.isNotEmpty()) {
+            updateStatus { it.copy(hopState = "Repair deferred: wait for the active coding session to finish") }
+            refreshNotification()
+            return
+        }
+        val recheck = readLaneOrNull()
+        if (recheck == null || !recheck.ok || recheck.mode != "warp" || recheck.paused || recheck.busyConnections != 0L) {
+            updateStatus { it.copy(hopState = "Repair deferred: lane is no longer idle") }
+            refreshNotification()
+            return
+        }
+        if (!tunnelUpOrFalse()) {
+            updateStatus { it.copy(hopState = "Repair deferred: tunnel is no longer connected") }
+            refreshNotification()
+            return
+        }
+        val claimed = synchronized(hopLock) {
+            if (rotating || awaitingHop != null || hopRequestedAtMs != 0L || resuming || spareInFlight ||
+                keeperReconnecting || System.currentTimeMillis() < liveTurnUntilMs) {
+                false
+            } else {
+                rotating = true
+                true
+            }
+        }
+        if (!claimed) {
+            updateStatus { it.copy(hopState = "Repair deferred: another route change is in progress") }
+            refreshNotification()
+            return
+        }
+        updateStatus { it.copy(hopState = "Repairing: rotating to a fresh WARP identity…", lastError = null) }
+        refreshNotification()
+        var nextAwaiting: AwaitingHop? = null
+        val outcome = try {
+            orchestrator.rotate().also { result ->
+                if (result is RotationOutcome.Started) {
+                    nextAwaiting = AwaitingHop(
+                        result.expectedIpv6,
+                        result.startedAtMs,
+                        countsHop = false,
+                    )
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            RotationOutcome.Failed(error.message?.take(160) ?: "Rotation failed")
+        } finally {
+            synchronized(hopLock) {
+                nextAwaiting?.let { awaitingHop = it }
+                rotating = false
+            }
+        }
+        when (outcome) {
+            is RotationOutcome.Started -> {
+                updateStatus {
+                    it.copy(
+                        hopState = "Repair: awaiting fresh route proof · ${outcome.expectedIpv6}",
+                        lastError = null,
+                    )
+                }
+            }
+            is RotationOutcome.Failed -> {
+                updateStatus {
+                    it.copy(
+                        hopState = "Repair failed: ${outcome.reason}".take(240),
+                        lastError = outcome.reason.take(160),
+                    )
+                }
+            }
+        }
+        refreshNotification()
+    }
+
     private suspend fun runResumeWorker() {
         for (signal in resumeSignals) {
             try {
@@ -464,19 +624,26 @@ class GuardService : Service() {
         }
         updateStatus { it.copy(hopState = "Rotating WARP identity…", lastError = null) }
         refreshNotification()
+        var nextAwaiting: AwaitingHop? = null
         val outcome = try {
-            orchestrator.rotate()
+            orchestrator.rotate().also { result ->
+                if (result is RotationOutcome.Started) {
+                    nextAwaiting = AwaitingHop(result.expectedIpv6, result.startedAtMs)
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             RotationOutcome.Failed(error.message?.take(160) ?: "Rotation failed")
         } finally {
-            synchronized(hopLock) { rotating = false }
+            synchronized(hopLock) {
+                nextAwaiting?.let { awaitingHop = it }
+                rotating = false
+            }
         }
         return when (outcome) {
             is RotationOutcome.Started -> {
                 synchronized(hopLock) {
-                    awaitingHop = AwaitingHop(outcome.expectedIpv6, outcome.startedAtMs)
                     if (hopRequestedAtMs == requestAt) hopRequestedAtMs = 0L
                 }
                 updateStatus {
@@ -525,10 +692,11 @@ class GuardService : Service() {
                 }
             }
             if (!stillAwaiting) return
-            runtime.markHopOk(nowMs)
+            if (awaiting.countsHop) runtime.markHopOk(nowMs)
             updateStatus {
                 it.copy(
-                    hopState = "Route proven · ${awaiting.expectedIpv6}",
+                    hopState = (if (awaiting.countsHop) "Route proven · " else "Repair proven · ") +
+                        awaiting.expectedIpv6,
                     routeVerified = true,
                     lastError = null,
                 )
@@ -569,11 +737,11 @@ class GuardService : Service() {
             }
         }
         if (!cleared) return
-        runtime.markHopFailed()
+        if (awaiting.countsHop) runtime.markHopFailed()
         val state = runtime.state()
         updateStatus {
             it.copy(
-                hopState = reason.take(240),
+                hopState = (if (awaiting.countsHop) reason else "Repair failed: $reason").take(240),
                 lastError = reason.take(160),
                 hopsSpent = state.freeHopsSpent,
                 windowResetAtMs = state.windowResetAtMs,
@@ -1035,6 +1203,7 @@ class GuardService : Service() {
 
     companion object {
         const val ACTION_STOP = "dev.zhcode.app.action.STOP_GUARD"
+        const val ACTION_REPAIR = "dev.zhcode.app.action.REPAIR_ROUTE"
         private val mutableRunning = MutableStateFlow(false)
         val running = mutableRunning.asStateFlow()
         private val mutableStatus = MutableStateFlow(GuardRuntimeStatus())
@@ -1057,16 +1226,24 @@ class GuardService : Service() {
         private const val LIVE_TURN_LEASE_MS = 30_000L
 
         fun start(context: Context) {
-            val intent = Intent(context, GuardService::class.java)
+            launch(context, Intent(context, GuardService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, GuardService::class.java))
+        }
+
+        /** Starts the foreground guard if needed and requests a manual repair. */
+        fun repair(context: Context) {
+            launch(context, Intent(context, GuardService::class.java).setAction(ACTION_REPAIR))
+        }
+
+        private fun launch(context: Context, intent: Intent) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
                 context.startService(intent)
             }
-        }
-
-        fun stop(context: Context) {
-            context.stopService(Intent(context, GuardService::class.java))
         }
     }
 }
