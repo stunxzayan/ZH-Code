@@ -79,6 +79,7 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `guard/PromptHistory.kt`, `guard/RouteProofGate.kt`, `guard/Ipv6Text.kt` | Text-only latest-prompt extraction, proof/idle/address gate, RFC 5952 normalization |
 | `guard/RotationOrchestrator.kt` | Fail-closed automatic hop (disconnect, fresh WARP identity, reconnect, verify) and proof-timeout gate |
 | `guard/GuardEngineActions.kt`, `guard/GuardService.kt` | Active-session/resume API checks, foreground SSE/status/resume and automatic-hop workers |
+| `update/UpdateManifest.kt`, `update/UpdateClient.kt` | Strict release manifest validation, pinned GitHub fetch and bounded SHA-256-verified APK download |
 
 Automatic WARP registration now builds a validated wg-quick config (IPv6
 `/128`, optional IPv4 `/32`, advertised endpoint/ports, WARP DNS, MTU 1280),

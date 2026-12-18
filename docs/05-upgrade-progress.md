@@ -97,7 +97,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 125 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 133 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -111,6 +111,14 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pending hop takes priority over resuming a held prompt, and a successful
   resume carries a 30 s live-turn lease so a rotation cannot interrupt the
   just-resumed turn.
+- **Update verification primitives**: `UpdateManifest` strictly validates
+  schema/package/integral version and size, version name, release notes and a
+  pinned `github.com/stunxzayan/ZH-Code/releases/download/.../zh-code-*.apk`
+  URL, SHA-256 and bounded size. `UpdateClient` fetches the pinned
+  `releases/latest/download/latest.json`, follows only GitHub release hosts or
+  a loopback test server, bounds redirects/responses and streams the APK to a
+  `.part` file, refusing size overflow, size mismatch or SHA-256 mismatch and
+  deleting partial output. Installer UI and signed feed workflow are next.
 - **Lane proof fields**: `zh_lane` validates the proof `checked_at` and IPv6
   `source` (via `inet_pton`) before exposing `proof_at`/`proof_source`; both
   reset when stale/invalid. Kotlin `LaneStatus` parses integral epoch seconds,
@@ -132,14 +140,15 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 125/125
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 133/133
   passing (`GuardPolicyTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,
   `SseParserTest`, `RotationOrchestratorTest`, `WarpClientTest` with a fake
   loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, `WarpPoolTest`,
-  `TunnelKeeperTest` with keeper health/policy/backoff/recovery tests, plus
-  existing engine contract/session tests). Malformed persistence documents
+  `TunnelKeeperTest` with keeper health/policy/backoff/recovery tests,
+  `UpdateManifestTest`/`UpdateClientTest` with a loopback redirect/asset
+  server, plus existing engine contract/session tests). Malformed persistence documents
   and attachment fields fail closed; legacy held entries without an address
   are retained but never resumable, and encrypted persistence boundaries are
   tested through in-memory fakes.

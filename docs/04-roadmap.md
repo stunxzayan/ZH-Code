@@ -112,8 +112,10 @@ source only · `[ ]` planned.
 - [ ] Shell/terminal tab and projects screen
 
 ## 8. Update & release
-- [ ] Signed release APK + changelog JSON feed on GitHub Releases
-- [ ] SHA-256 verification and Android installer flow
+- [~] Signed release APK + changelog JSON feed on GitHub Releases (strict
+  manifest/download verifier implemented; signing workflow pending)
+- [~] SHA-256 verification and Android installer flow (bounded downloader
+  refuses size/hash mismatch and untrusted redirects; installer UI pending)
 - [x] Engine tarball pinned SHA-256 check in `serve.sh`
 - [x] CI: lane tests, all host tests, guard tests, Android unit tests, lint,
   debug/release APK builds
