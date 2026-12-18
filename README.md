@@ -23,10 +23,10 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`docs/03-guard-policy.md`](docs/03-guard-policy.md) | Wall types, rotation limits, wait ladder | spec |
 | [`docs/04-roadmap.md`](docs/04-roadmap.md) | Build order from 0 to 100 | living |
 | [`docs/05-upgrade-progress.md`](docs/05-upgrade-progress.md) | Upgrade checkpoint against ZappCode with verified evidence | living |
-| [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **12 tests pass** |
+| [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **13 tests pass** |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **14 host tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop, automatic hop orchestration, bounded handshake keeper recovery, authenticated WebView, session backup) | **124 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop, automatic hop orchestration, bounded handshake keeper recovery, authenticated WebView, session backup) | **125 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 
 ## Quickstart (Termux)
 
@@ -104,12 +104,12 @@ IPv6 and `/64`, 24 h) so a reused address is rejected.
 
 ## Status
 
-- Verified locally: lane 12 tests, host 14 tests, guard 18 tests, 124 Kotlin
+- Verified locally: lane 13 tests, host 14 tests, guard 18 tests, 125 Kotlin
   JVM tests (WARP client/config/manager/spare pool/burn book/store codec,
   tunnel handshake health and keeper policy, SSE
   and event parsing, guard policy, ledger/runtime/state store, resume queue,
   proof gate, IPv6 canonicalization, prompt filtering, lane proof fields and
-  rotation orchestration), a live WARP
+  per-host totals, rotation orchestration), a live WARP
   registration + authenticated deletion probe, and an opt-in smoke run against
   the pinned engine 2.4.1 (auth rejection, browser pairing, session
   export/import).

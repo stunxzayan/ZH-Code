@@ -10,6 +10,14 @@ import kotlinx.coroutines.CancellationException
 import dev.zhcode.app.engine.readBounded
 import dev.zhcode.app.guard.Ipv6Text
 
+data class LaneHostTotals(
+    val host: String,
+    val connections: Long,
+    val errors: Long,
+    val bytesUp: Long,
+    val bytesDown: Long,
+)
+
 /** Snapshot of the Termux-side lane status document (`GET /__zh/status`). */
 data class LaneStatus(
     val ok: Boolean,
@@ -26,12 +34,15 @@ data class LaneStatus(
     val tunnelVerified: Boolean,
     val proofAt: Long = 0L,
     val proofSource: String? = null,
+    val hosts: List<LaneHostTotals> = emptyList(),
 ) {
     /** The status request itself is accepted before the snapshot is built. */
     val busyConnections: Long get() = (active - 1L).coerceAtLeast(0L)
 
     companion object {
         private const val MAX_EPOCH_SECONDS = 9_999_999_999L
+        private const val MAX_HOSTS = 40
+        private val HOST_KEY = Regex("[A-Za-z0-9._:-]{1,255}")
 
         fun parse(raw: String): LaneStatus? = runCatching {
             val json = JSONObject(raw)
@@ -44,6 +55,7 @@ data class LaneStatus(
                 ?.let(Ipv6Text::normalize)
             val verified = json.optBoolean("tunnel_verified", false) &&
                 mode == "warp" && proofAt > 0L && proofSource != null
+            val hosts = parseHosts(json.optJSONObject("hosts"))
             LaneStatus(
                 ok = json.optBoolean("ok", false),
                 mode = mode,
@@ -59,8 +71,31 @@ data class LaneStatus(
                 tunnelVerified = verified,
                 proofAt = if (verified) proofAt else 0L,
                 proofSource = if (verified) proofSource else null,
+                hosts = hosts,
             )
         }.getOrNull()
+
+        private fun parseHosts(root: JSONObject?): List<LaneHostTotals> {
+            if (root == null) return emptyList()
+            return root.keys().asSequence().take(MAX_HOSTS + 1).mapNotNull { key ->
+                if (!HOST_KEY.matches(key)) return@mapNotNull null
+                val item = root.optJSONObject(key) ?: return@mapNotNull null
+                LaneHostTotals(
+                    host = key,
+                    connections = count(item, "connections") ?: return@mapNotNull null,
+                    errors = count(item, "errors") ?: return@mapNotNull null,
+                    bytesUp = count(item, "bytes_up") ?: return@mapNotNull null,
+                    bytesDown = count(item, "bytes_down") ?: return@mapNotNull null,
+                )
+            }.take(MAX_HOSTS).toList()
+        }
+
+        private fun count(item: JSONObject, name: String): Long? {
+            val raw = item.opt(name) as? Number ?: return null
+            val value = raw.toLong()
+            if (value < 0L || raw.toDouble() != value.toDouble()) return null
+            return value
+        }
     }
 }
 

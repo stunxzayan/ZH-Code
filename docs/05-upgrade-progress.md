@@ -97,7 +97,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 124 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 125 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -115,21 +115,24 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   `source` (via `inet_pton`) before exposing `proof_at`/`proof_source`; both
   reset when stale/invalid. Kotlin `LaneStatus` parses integral epoch seconds,
   canonicalizes the source via RFC 5952 normalization, and clears both when
-  unverified.
+  unverified. The lane also keeps bounded per-host connection/byte/error
+  totals (max 32 named hosts plus an `_other` overflow bucket, no payload
+  logging); `LaneStatus` validates and exposes at most 40 well-formed host
+  entries, and the Android lane card shows the top three by connections.
 - **CI**: `.github/workflows/verify.yml` runs lane, host and guard tests, plus
   Android unit tests, release lint, and debug/release APK builds.
 
 ## Evidence
 
-- `make -C lane test`: 12/12 passing, including `/__zh/status` proof
-  freshness/IPv6 validation, the previously failing `test_duplex_and_half_close`,
-  and real CONNECT tests.
+- `make -C lane test`: 13/13 passing, including `/__zh/status` proof
+  freshness/IPv6 validation, per-host totals without payload logging, the
+  previously failing `test_duplex_and_half_close`, and real CONNECT tests.
 - `python3 -m unittest discover -s host/tests -p 'test_*.py'`: 14/14 passing
   (including IPv6 value-equivalence route proofs).
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 124/124
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 125/125
   passing (`GuardPolicyTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,

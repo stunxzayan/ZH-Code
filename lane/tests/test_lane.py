@@ -134,6 +134,40 @@ class LaneTests(unittest.TestCase):
         _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
         self.assertFalse(json.loads(body)["tunnel_verified"])
 
+    def test_per_host_totals_are_counted_without_payloads(self):
+        payload = b"private-prompt-payload" * 8
+        with self.tunnel() as sock:
+            sock.sendall(payload)
+            received = bytearray()
+            while len(received) < len(payload):
+                received.extend(sock.recv(65536))
+        self.assertEqual(bytes(received), payload)
+        deadline = time.monotonic() + 3
+        while True:
+            _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+            status = json.loads(body)
+            host = status["hosts"].get("127.0.0.1")
+            if host and host["connections"] >= 1 and host["bytes_up"] >= len(payload) and host["bytes_down"] >= len(payload):
+                break
+            if time.monotonic() > deadline:
+                self.fail(f"per-host totals were not observed: {status['hosts']}")
+            time.sleep(0.02)
+        self.assertNotIn(payload.decode(), body.decode())
+        before = host["errors"]
+
+        closed_port = free_port()
+        head, _ = self.request(f"CONNECT 127.0.0.1:{closed_port} HTTP/1.1\r\n\r\n".encode())
+        self.assertIn(b"502", head)
+        deadline = time.monotonic() + 3
+        while True:
+            _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+            after = json.loads(body)["hosts"]["127.0.0.1"]
+            if after["errors"] > before and after["connections"] > host["connections"]:
+                break
+            if time.monotonic() > deadline:
+                self.fail(f"per-host error total was not observed: {after}")
+            time.sleep(0.02)
+
     def test_host_progress_only_reads_owned_downloads(self):
         downloads = self.control / "downloads"
         downloads.mkdir(exist_ok=True)

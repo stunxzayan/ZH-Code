@@ -163,6 +163,15 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                     val lane = state.lane
                     Text(if (lane?.ok == true) "${lane.mode} · ${if (lane.paused) "paused" else "accepting requests"}" else "Not connected")
                     Text("Active ${(lane?.active ?: 1).minus(1).coerceAtLeast(0)} · connections ${lane?.connections ?: 0} · errors ${lane?.errors ?: 0}")
+                    val topHosts = lane?.hosts?.sortedByDescending { it.connections }?.take(3)
+                    if (topHosts != null && topHosts.isNotEmpty()) {
+                        Text(
+                            "Hosts: " + topHosts.joinToString(" · ") {
+                                "${it.host} ${it.connections} conn ${it.errors} err"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { model.control(if (lane?.paused == true) "resume" else "pause") }, enabled = lane != null && !state.busy) { Text(if (lane?.paused == true) "Resume" else "Pause new requests") }
                     }

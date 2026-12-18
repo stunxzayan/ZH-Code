@@ -100,7 +100,7 @@ source only · `[ ]` planned.
 - [x] Strict fail-closed flag for pinned hosts when mode is not WARP
 - [~] Mode switching: `warp` / `direct` (Tor/custom SOCKS5 planned)
 - [x] Control files written by the app via Termux, read by the lane
-- [ ] Totals: per-host connection counters in status (no payload logging)
+- [x] Totals: per-host connection counters in status (no payload logging)
 
 ## 7. UI polish
 - [ ] Full guard card: solid/parked/runway, wall type, reason, next action

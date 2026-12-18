@@ -143,7 +143,8 @@ Control files under `$HOME/.zh/` (created `0700`/`0600` under `umask 077`):
   and is removed on route changes.
 
 `GET /__zh/status` returns identity, mode, strict/paused state, active and
-total connection counts, byte totals, error count, host stage/progress,
+total connection counts, byte totals, error count, bounded per-host
+connection/byte/error totals (hostname, no payloads logged), host stage/progress,
 `proof_at`/`proof_source` (only while verified), and `tunnel_verified` (true
 only while a valid, fresh `route-proof.json` has a checked timestamp and an
 IPv6 source in WARP mode).

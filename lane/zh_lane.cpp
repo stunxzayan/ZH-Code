@@ -28,6 +28,8 @@
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -63,6 +65,33 @@ std::atomic<uint64_t> g_bytes_down{0};
 std::atomic<uint64_t> g_errors{0};
 std::chrono::steady_clock::time_point g_started;
 std::string g_home;
+
+constexpr size_t kMaxHostCounters = 32;
+
+struct HostCounter {
+    std::atomic<uint64_t> connections{0};
+    std::atomic<uint64_t> errors{0};
+    std::atomic<uint64_t> bytes_up{0};
+    std::atomic<uint64_t> bytes_down{0};
+};
+
+std::mutex g_host_mutex;
+std::map<std::string, std::shared_ptr<HostCounter>> g_hosts;
+std::shared_ptr<HostCounter> g_host_other = std::make_shared<HostCounter>();
+bool g_host_other_used = false;
+
+std::shared_ptr<HostCounter> host_counter(const std::string& host) {
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    auto found = g_hosts.find(host);
+    if (found != g_hosts.end()) return found->second;
+    if (g_hosts.size() >= kMaxHostCounters) {
+        g_host_other_used = true;
+        return g_host_other;
+    }
+    auto counter = std::make_shared<HostCounter>();
+    g_hosts.emplace(host, counter);
+    return counter;
+}
 
 std::string home_dir() {
     const char* h = std::getenv("ZH_HOME");
@@ -195,6 +224,27 @@ void reply_simple(int fd, int code, const char* reason, const std::string& body,
     send_all(fd, msg.data(), msg.size());
 }
 
+std::string hosts_json() {
+    std::lock_guard<std::mutex> lock(g_host_mutex);
+    std::ostringstream os;
+    os << "{";
+    bool first = true;
+    auto append = [&](const std::string& name, const HostCounter& counter) {
+        if (!first) os << ",";
+        first = false;
+        os << "\"" << json_escape(name) << "\":{"
+           << "\"connections\":" << counter.connections.load()
+           << ",\"errors\":" << counter.errors.load()
+           << ",\"bytes_up\":" << counter.bytes_up.load()
+           << ",\"bytes_down\":" << counter.bytes_down.load()
+           << "}";
+    };
+    for (const auto& entry : g_hosts) append(entry.first, *entry.second);
+    if (g_host_other_used) append("_other", *g_host_other);
+    os << "}";
+    return os.str();
+}
+
 std::string status_body() {
     Config cfg = load_config();
     auto now = std::chrono::steady_clock::now();
@@ -243,7 +293,8 @@ std::string status_body() {
        << "\"connections\":" << g_connections.load() << ","
        << "\"bytes_up\":" << g_bytes_up.load() << ","
        << "\"bytes_down\":" << g_bytes_down.load() << ","
-       << "\"errors\":" << g_errors.load()
+       << "\"errors\":" << g_errors.load() << ","
+       << "\"hosts\":" << hosts_json()
        << "}";
     return os.str();
 }
@@ -383,7 +434,7 @@ int connect_target(const std::string& host, const std::string& port, bool ipv6_o
     return out;
 }
 
-void relay(int a, int b) {
+void relay(int a, int b, const std::shared_ptr<HostCounter>& host) {
     struct pollfd pfds[2];
     pfds[0].fd = a;
     pfds[1].fd = b;
@@ -407,8 +458,13 @@ void relay(int a, int b) {
             bool& dst_open = i == 0 ? open_b : open_a;
             ssize_t n = ::recv(src, buf, sizeof(buf), 0);
             if (n > 0) {
-                if (i == 1) g_bytes_down += static_cast<uint64_t>(n);
-                else g_bytes_up += static_cast<uint64_t>(n);
+                if (i == 1) {
+                    g_bytes_down += static_cast<uint64_t>(n);
+                    if (host) host->bytes_down += static_cast<uint64_t>(n);
+                } else {
+                    g_bytes_up += static_cast<uint64_t>(n);
+                    if (host) host->bytes_up += static_cast<uint64_t>(n);
+                }
                 if (!send_all(dst, buf, static_cast<size_t>(n))) {
                     open_a = open_b = false;
                     break;
@@ -494,10 +550,13 @@ void handle_client(int client) {
         ::close(client);
         return;
     }
+    const auto host_count = host_counter(host);
+    host_count->connections += 1;
     std::string err;
     int upstream = connect_target(host, port, cfg.mode == "warp" && (pinned_host(host) || host == "cloudflare.com"), err);
     if (upstream < 0) {
         g_errors++;
+        host_count->errors += 1;
         if (cfg.strict) {
             reply_simple(client, 502, "Bad Gateway", "strict mode: " + err + "\n");
         } else {
@@ -517,15 +576,17 @@ void handle_client(int client) {
     if (req.size() > payload) {
         const size_t count = req.size() - payload;
         if (!send_all(upstream, req.data() + payload, count)) {
+            host_count->errors += 1;
             ::close(upstream);
             ::close(client);
             return;
         }
         g_bytes_up += count;
+        host_count->bytes_up += count;
     }
     struct timeval none {};
     ::setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof(none));
-    relay(client, upstream);
+    relay(client, upstream, host_count);
     ::close(upstream);
     ::close(client);
 }
