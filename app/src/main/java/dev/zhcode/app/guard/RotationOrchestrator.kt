@@ -101,18 +101,29 @@ class RotationOrchestrator(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            reconnectBestEffort()
-            return RotationOutcome.Failed("Could not build the new tunnel config: ${detail(error)}")
+            // The identity store now holds the new identity while the stored
+            // tunnel config is still the old one. Do not reconnect the old
+            // config: its keys are already queued for retirement.
+            return RotationOutcome.Failed(
+                "Could not build the new tunnel config: ${detail(error)}; tunnel left disconnected",
+            )
         }
 
+        var installed = false
         try {
             io.importConfig(config)
+            installed = true
             io.connect()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            reconnectBestEffort()
-            return RotationOutcome.Failed("Could not switch to the new tunnel: ${detail(error)}")
+            // If the new config reached disk, a retry reconnect uses the new
+            // keys. If import failed, leave the tunnel down instead of
+            // reconnecting old keys that are queued for authenticated deletion.
+            if (installed) reconnectBestEffort()
+            return RotationOutcome.Failed(
+                "Could not switch to the new tunnel: ${detail(error)}; tunnel left disconnected",
+            )
         }
 
         val startedAtMs = nowMs()

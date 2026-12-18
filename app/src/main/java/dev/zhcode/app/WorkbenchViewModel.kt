@@ -19,8 +19,7 @@ import dev.zhcode.app.termux.TermuxRelay
 import dev.zhcode.app.vpn.TunnelController
 import dev.zhcode.app.vpn.TunnelSnapshot
 import dev.zhcode.app.vpn.WarpConfig
-import dev.zhcode.app.vpn.WarpManager
-import dev.zhcode.app.vpn.WarpStore
+import dev.zhcode.app.vpn.WarpProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -52,7 +51,7 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
     private val app = application
     val token = DeviceIdentity.token(app)
     private val tunnel = TunnelController.get(app)
-    private val warp = WarpManager(WarpStore(app))
+    private val warp = WarpProvider.get(app)
     private val mutable = MutableStateFlow(WorkbenchState())
     val state = mutable.asStateFlow()
     private var payload: PayloadServer? = null

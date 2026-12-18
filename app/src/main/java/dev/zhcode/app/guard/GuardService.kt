@@ -21,7 +21,7 @@ import dev.zhcode.app.termux.TermuxRelay
 import dev.zhcode.app.vpn.TunnelController
 import dev.zhcode.app.vpn.WarpIdentity
 import dev.zhcode.app.vpn.WarpManager
-import dev.zhcode.app.vpn.WarpStore
+import dev.zhcode.app.vpn.WarpProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +115,7 @@ class GuardService : Service() {
         events = Channel(capacity = 64)
         resumeSignals = Channel(Channel.CONFLATED)
         rotationSignals = Channel(Channel.CONFLATED)
-        warp = WarpManager(WarpStore(applicationContext))
+        warp = WarpProvider.get(applicationContext)
         orchestrator = RotationOrchestrator(AndroidRotationIo())
         scope.launch { runWallWorker() }
         scope.launch { runResumeWorker() }

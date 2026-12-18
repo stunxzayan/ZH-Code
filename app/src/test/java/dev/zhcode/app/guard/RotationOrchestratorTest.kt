@@ -121,19 +121,19 @@ class RotationOrchestratorTest {
         assertEquals(listOf("expected", "disconnect", "invalidate", "register", "connect"), io.calls)
     }
 
-    @Test fun configBuildFailureReconnectsOldTunnelAndNeverImports() = runBlocking {
+    @Test fun configBuildFailureLeavesOldQueuedKeysDisconnected() = runBlocking {
         val io = FakeIo()
         val outcome = orchestrator(io, build = { throw IllegalArgumentException("bad key") }).rotate()
         assertTrue((outcome as RotationOutcome.Failed).reason.contains("config"))
-        assertEquals(listOf("expected", "disconnect", "invalidate", "register", "connect"), io.calls)
+        assertEquals(listOf("expected", "disconnect", "invalidate", "register"), io.calls)
         assertEquals(null, io.imported)
     }
 
-    @Test fun importFailureReconnectsAndFails() = runBlocking {
+    @Test fun importFailureDoesNotReconnectOldKeysQueuedForDeletion() = runBlocking {
         val io = FakeIo(importError = IOException("disk"))
         val outcome = orchestrator(io).rotate()
         assertTrue((outcome as RotationOutcome.Failed).reason.contains("switch"))
-        assertEquals(listOf("expected", "disconnect", "invalidate", "register", "import", "connect"), io.calls)
+        assertEquals(listOf("expected", "disconnect", "invalidate", "register", "import"), io.calls)
     }
 
     @Test fun connectFailureReconnectsAndFails() = runBlocking {
