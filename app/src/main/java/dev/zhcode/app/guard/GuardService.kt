@@ -17,7 +17,11 @@ import dev.zhcode.app.engine.EngineEventStream
 import dev.zhcode.app.engine.EngineHealth
 import dev.zhcode.app.lane.LaneClient
 import dev.zhcode.app.lane.LaneStatus
+import dev.zhcode.app.termux.TermuxRelay
 import dev.zhcode.app.vpn.TunnelController
+import dev.zhcode.app.vpn.WarpIdentity
+import dev.zhcode.app.vpn.WarpManager
+import dev.zhcode.app.vpn.WarpStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +52,7 @@ data class GuardRuntimeStatus(
     val lastProofSource: String? = null,
     val hopsSpent: Int = 0,
     val windowResetAtMs: Long = 0L,
+    val hopState: String = "",
     val lastError: String? = null,
 )
 
@@ -62,9 +67,18 @@ class GuardService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var tunnel: TunnelController
+    private lateinit var warp: WarpManager
+    private lateinit var orchestrator: RotationOrchestrator
     private lateinit var runtime: GuardRuntime
     private lateinit var events: Channel<GuardWallEvent>
     private lateinit var resumeSignals: Channel<Unit>
+    private lateinit var rotationSignals: Channel<Unit>
+
+    private data class AwaitingHop(val expectedIpv6: String, val startedAtMs: Long)
+    private val hopLock = Any()
+    private var hopRequestedAtMs = 0L
+    private var rotating = false
+    private var awaitingHop: AwaitingHop? = null
 
     @Volatile private var latestToken = ""
     @Volatile private var latestLane: LaneStatus? = null
@@ -100,8 +114,13 @@ class GuardService : Service() {
         }
         events = Channel(capacity = 64)
         resumeSignals = Channel(Channel.CONFLATED)
+        rotationSignals = Channel(Channel.CONFLATED)
+        warp = WarpManager(WarpStore(applicationContext))
+        orchestrator = RotationOrchestrator(AndroidRotationIo())
         scope.launch { runWallWorker() }
         scope.launch { runResumeWorker() }
+        scope.launch { runRotationWorker() }
+        scope.launch { runWarpCleanupLoop() }
         scope.launch { runEventStream() }
         scope.launch { runStatusLoop() }
     }
@@ -118,6 +137,7 @@ class GuardService : Service() {
         scope.cancel()
         if (::events.isInitialized) events.close()
         if (::resumeSignals.isInitialized) resumeSignals.close()
+        if (::rotationSignals.isInitialized) rotationSignals.close()
         mutableRunning.value = false
         updateStatus { it.copy(eventStream = "Stopped") }
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -140,6 +160,7 @@ class GuardService : Service() {
                 latestEngine = engine
                 runtime.tick(now)
                 handleProof(lane, now)
+                checkAwaitingHop(lane, now)
                 val snapshot = runtime.snapshot(now)
                 val resumableCount = runtime.resumable(now).size
                 val state = runtime.state()
@@ -317,6 +338,206 @@ class GuardService : Service() {
         }
     }
 
+    private fun requestHop(nowMs: Long) {
+        synchronized(hopLock) {
+            if (hopRequestedAtMs != 0L) return
+            hopRequestedAtMs = nowMs
+        }
+        rotationSignals.trySend(Unit)
+    }
+
+    private suspend fun runRotationWorker() {
+        for (ignored in rotationSignals) {
+            while (scope.isActive) {
+                val pendingAt = synchronized(hopLock) { hopRequestedAtMs }
+                if (pendingAt == 0L) break
+                val now = System.currentTimeMillis()
+                if (now - pendingAt > PENDING_HOP_MAX_AGE_MS) {
+                    synchronized(hopLock) {
+                        if (hopRequestedAtMs == pendingAt) hopRequestedAtMs = 0L
+                    }
+                    updateStatus { it.copy(hopState = "Hop request expired while waiting for an idle lane") }
+                    refreshNotification()
+                    break
+                }
+                val busy = synchronized(hopLock) { rotating || awaitingHop != null }
+                if (busy) break
+                if (tryRotateOnce()) break
+                delay(ROTATION_RETRY_MS)
+            }
+        }
+    }
+
+    /**
+     * Runs one hop only while the engine is ready, lane admission is healthy
+     * and idle, the WARP tunnel is up, and no engine session is active.
+     * Returns true once the request reached a disposition (started/failed).
+     */
+    private suspend fun tryRotateOnce(): Boolean {
+        val token = DeviceIdentity.token(this)
+        if (token.isEmpty()) return false
+        val engine = try {
+            EngineClient.health(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            EngineHealth.UNAVAILABLE
+        }
+        if (engine != EngineHealth.READY) return false
+        val lane = readLaneOrNull() ?: return false
+        if (!lane.ok || lane.mode != "warp" || lane.paused || lane.busyConnections != 0L) return false
+        if (expectedTunnelIpv6OrNull() == null) return false
+        if (!tunnelUpOrFalse()) return false
+        val active = try {
+            GuardEngineActions.activeSessions(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return false
+        }
+        if (active.isNotEmpty()) return false
+        // Re-check lane and tunnel immediately before mutating the route.
+        val recheck = readLaneOrNull() ?: return false
+        if (!recheck.ok || recheck.mode != "warp" || recheck.paused || recheck.busyConnections != 0L) return false
+        if (!tunnelUpOrFalse()) return false
+        val requestAt = synchronized(hopLock) {
+            if (rotating || awaitingHop != null || hopRequestedAtMs == 0L) return false
+            rotating = true
+            hopRequestedAtMs
+        }
+        updateStatus { it.copy(hopState = "Rotating WARP identity…", lastError = null) }
+        refreshNotification()
+        val outcome = try {
+            orchestrator.rotate()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            RotationOutcome.Failed(error.message?.take(160) ?: "Rotation failed")
+        } finally {
+            synchronized(hopLock) { rotating = false }
+        }
+        return when (outcome) {
+            is RotationOutcome.Started -> {
+                synchronized(hopLock) {
+                    awaitingHop = AwaitingHop(outcome.expectedIpv6, outcome.startedAtMs)
+                    if (hopRequestedAtMs == requestAt) hopRequestedAtMs = 0L
+                }
+                updateStatus {
+                    it.copy(
+                        hopState = "Awaiting fresh route proof · ${outcome.expectedIpv6}",
+                        lastError = null,
+                    )
+                }
+                refreshNotification()
+                true
+            }
+            is RotationOutcome.Failed -> {
+                runtime.markHopFailed()
+                synchronized(hopLock) {
+                    if (hopRequestedAtMs == requestAt) hopRequestedAtMs = 0L
+                }
+                val state = runtime.state()
+                updateStatus {
+                    it.copy(
+                        hopState = outcome.reason.take(240),
+                        lastError = outcome.reason.take(160),
+                        hopsSpent = state.freeHopsSpent,
+                        windowResetAtMs = state.windowResetAtMs,
+                    )
+                }
+                refreshNotification()
+                true
+            }
+        }
+    }
+
+    private suspend fun checkAwaitingHop(lane: LaneStatus?, nowMs: Long) {
+        val awaiting = synchronized(hopLock) { awaitingHop } ?: return
+        val expected = expectedTunnelIpv6OrNull()
+        if (expected == null || expected != awaiting.expectedIpv6 || !tunnelUpOrFalse()) {
+            finishHopFailure(awaiting, "Tunnel changed or disconnected before the new route was proven.")
+            return
+        }
+        if (HopProof.proven(lane, awaiting.expectedIpv6, awaiting.startedAtMs, nowMs)) {
+            val stillAwaiting = synchronized(hopLock) {
+                if (awaitingHop == awaiting) {
+                    awaitingHop = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!stillAwaiting) return
+            runtime.markHopOk(nowMs)
+            updateStatus {
+                it.copy(
+                    hopState = "Route proven · ${awaiting.expectedIpv6}",
+                    lastError = null,
+                )
+            }
+            refreshNotification()
+            scope.launch { runCatching { warp.cleanupPending(limit = 2) } }
+            val pending = synchronized(hopLock) { hopRequestedAtMs != 0L }
+            if (pending) rotationSignals.trySend(Unit)
+            return
+        }
+        if (HopProof.timedOut(awaiting.startedAtMs, nowMs)) {
+            finishHopFailure(awaiting, "Timed out waiting for a fresh route proof on the new WARP address.")
+        }
+    }
+
+    private fun finishHopFailure(awaiting: AwaitingHop, reason: String) {
+        val cleared = synchronized(hopLock) {
+            if (awaitingHop == awaiting) {
+                awaitingHop = null
+                true
+            } else {
+                false
+            }
+        }
+        if (!cleared) return
+        runtime.markHopFailed()
+        val state = runtime.state()
+        updateStatus {
+            it.copy(
+                hopState = reason.take(240),
+                lastError = reason.take(160),
+                hopsSpent = state.freeHopsSpent,
+                windowResetAtMs = state.windowResetAtMs,
+            )
+        }
+        refreshNotification()
+        val pending = synchronized(hopLock) { hopRequestedAtMs != 0L }
+        if (pending) rotationSignals.trySend(Unit)
+    }
+
+    private suspend fun runWarpCleanupLoop() {
+        while (scope.isActive) {
+            delay(WARP_CLEANUP_INTERVAL_MS)
+            try {
+                warp.cleanupPending(limit = 2)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Retired identities remain encrypted for a bounded later pass.
+            }
+        }
+    }
+
+    private inner class AndroidRotationIo : RotationIo {
+        override suspend fun registerFresh(): WarpIdentity = warp.registerFresh()
+        override suspend fun expectedIpv6(): String? = tunnel.expectedIpv6()
+        override suspend fun disconnect() = tunnel.disconnect()
+        override suspend fun importConfig(text: String) = tunnel.importConfig(text)
+        override suspend fun connect() = tunnel.connect()
+        override suspend fun invalidateProof() {
+            check(TermuxRelay.control(this@GuardService, "invalidate-proof")) {
+                "Termux command permission is required"
+            }
+        }
+        override suspend fun requestVerify(ipv6: String): Boolean = TermuxRelay.verify(this@GuardService, ipv6)
+    }
+
     private suspend fun runEventStream() {
         var backoff = 1_000L
         while (scope.isActive) {
@@ -402,6 +623,13 @@ class GuardService : Service() {
                             }
                         }
                     }
+                }
+                when (decision.action) {
+                    GuardAction.HOP -> requestHop(now)
+                    GuardAction.PAUSE -> synchronized(hopLock) {
+                        if (!rotating) hopRequestedAtMs = 0L
+                    }
+                    else -> {}
                 }
                 val state = runtime.state()
                 updateStatus {
@@ -495,6 +723,9 @@ class GuardService : Service() {
         private const val RESUME_RETRY_MS = 15_000L
         private const val RESUME_MAX_BACKOFF_MS = 120_000L
         private const val RESUME_SUCCESS_COOLDOWN_MS = 10_000L
+        private const val ROTATION_RETRY_MS = 5_000L
+        private const val PENDING_HOP_MAX_AGE_MS = 300_000L
+        private const val WARP_CLEANUP_INTERVAL_MS = 300_000L
 
         fun start(context: Context) {
             val intent = Intent(context, GuardService::class.java)

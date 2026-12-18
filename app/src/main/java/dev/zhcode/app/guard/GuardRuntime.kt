@@ -50,6 +50,18 @@ class GuardRuntime(
     }
 
     @Synchronized
+    fun markHopOk(nowMs: Long) {
+        policy.onHopOk(nowMs)
+        store.save(policy.state)
+    }
+
+    @Synchronized
+    fun markHopFailed() {
+        policy.onHopFailed()
+        store.save(policy.state)
+    }
+
+    @Synchronized
     fun markProven(atMs: Long, source: String): Boolean = resume.markProven(atMs, source)
 
     @Synchronized

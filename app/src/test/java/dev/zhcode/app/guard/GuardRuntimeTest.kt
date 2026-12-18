@@ -120,6 +120,28 @@ class GuardRuntimeTest {
         assertEquals(state, GuardStateStore(stateStore).load())
     }
 
+    @Test fun hopSuccessClearsFailuresAndFailingHopsPauseAtBound() {
+        val stateStore = MemoryStore()
+        val runtime = runtime(stateStore = stateStore, policy = GuardPolicy(GuardState(failedHops = 4, lastHopMs = 20_000L)))
+        runtime.markHopOk(30_000L)
+        assertEquals(0, runtime.state().failedHops)
+        assertEquals(30_000L, runtime.state().lastOkHopMs)
+        assertEquals(runtime.state(), GuardStateStore(stateStore).load())
+
+        runtime.markHopFailed()
+        assertEquals(1, runtime.state().failedHops)
+        assertEquals(0L, runtime.state().pauseUntilMs)
+        runtime.markHopFailed()
+        runtime.markHopFailed()
+        runtime.markHopFailed()
+        assertEquals(4, runtime.state().failedHops)
+        assertEquals(0L, runtime.state().pauseUntilMs)
+        runtime.markHopFailed()
+        assertEquals(5, runtime.state().failedHops)
+        assertEquals(20_000L + BACKOFF_MS, runtime.state().pauseUntilMs)
+        assertEquals(runtime.state(), GuardStateStore(stateStore).load())
+    }
+
     @Test fun wallAfterStoredWindowDeadlineStartsFreshWindow() {
         val stateStore = MemoryStore()
         val initial = GuardState(freeHopsSpent = 2, windowResetAtMs = 5_000L, pauseUntilMs = 6_000L)

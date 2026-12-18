@@ -26,7 +26,7 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **12 tests pass** |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **14 host tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration, guard policy/event loop, authenticated WebView, session backup) | **92 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration, guard policy/event loop, automatic hop orchestration, authenticated WebView, session backup) | **104 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 
 ## Quickstart (Termux)
 
@@ -79,13 +79,18 @@ its ledger, policy state and held-prompt queue. Only a text-only free-limit
 prompt is held. It is replayed only while the engine is ready, the lane is
 idle with a fresh WARP proof matching the tunnel's IPv6 address, and that proof
 is both newer than the wall and for a different address; attachments, agents
-and skills are never silently replayed.
+and skills are never silently replayed. A policy `HOP` runs only while the
+lane is healthy and idle with no active engine session: the guard disconnects
+the tunnel, invalidates the old proof, registers a fresh WARP identity,
+installs and reconnects its config, requests verification, and counts the hop
+only after a fresh proof for the new address arrives.
 
 ## Principles
 
 - **Measured, not guessed** — status comes from real probes (lane `/__zh/status`,
   engine HTTP code, tunnel counters), never from "process exists".
-- **Bounded rotation** — two hops, cooldowns, backoff; no background hopping.
+- **Bounded rotation** — two hops, cooldowns, backoff; a hop needs an idle
+  lane and a fresh proof for the new address, never background hopping.
 - **Fail visibly** — strict mode fails closed for pinned hosts; non-strict
   falls back openly.
 - **No secrets in assets** — the engine password is a per-install token handed
@@ -95,12 +100,13 @@ and skills are never silently replayed.
 
 ## Status
 
-- Verified locally: lane 12 tests, host 14 tests, guard 18 tests, 92 Kotlin
+- Verified locally: lane 12 tests, host 14 tests, guard 18 tests, 104 Kotlin
   JVM tests (WARP client/config/manager, SSE/event parsing, guard policy,
   ledger/runtime/state store, resume queue, proof gate, IPv6 canonicalization,
-  prompt filtering and lane proof fields), a live WARP registration +
-  authenticated deletion probe, and an opt-in smoke run against the pinned
-  engine 2.4.1 (auth rejection, browser pairing, session export/import).
+  prompt filtering, lane proof fields and rotation orchestration), a live WARP
+  registration + authenticated deletion probe, and an opt-in smoke run against
+  the pinned engine 2.4.1 (auth rejection, browser pairing, session
+  export/import).
 - Verified in GitHub Actions: host/lane/guard tests, Android unit tests,
   release lint, debug and release APK builds.
 - Implemented in the app: isolated setup, per-install device token, hardened
@@ -111,11 +117,15 @@ and skills are never silently replayed.
   engine SSE ingestion with an encrypted deduped ledger/policy/held-prompt
   queue, proof-gated text-only prompt resume, authenticated lane status with
   canonical IPv6 proof fields, session backup UI, and socket-bound tunnel proof.
-- Still planned: automatic rotation orchestration from guard decisions (the
-  policy currently classifies/holds/resumes but does not itself register or
-  hot-swap a tunnel), identity pool and keeper, signed release/update feed,
-  and physical-device end-to-end verification. See the
-  [roadmap](docs/04-roadmap.md).
+- The guard now also acts on `HOP` decisions automatically: only when the
+  engine is ready, lane healthy/idle, no active session exists and the WARP
+  tunnel is up, it disconnects, invalidates the old proof, registers a fresh
+  WARP identity, installs/connects the new config, requests verification and
+  waits for a fresh proof for the new address. Failed or timed-out hops are
+  counted against the bounded policy; a reused address never counts as a hop.
+- Still planned: identity pool, keeper loop and hot swap without tearing down
+  the TUN, signed release/update feed, and physical-device end-to-end
+  verification. See the [roadmap](docs/04-roadmap.md).
 
 ## License
 

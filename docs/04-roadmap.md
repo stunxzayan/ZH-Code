@@ -48,6 +48,13 @@ source only · `[ ]` planned.
   peer key, endpoint edge, allowed IPs) — `WarpConfig`
 - [x] Strict validation of registration response, keys, addresses and
   endpoints (no config injection); unit tests
+- [x] Automatic WARP registration and replacement of the active tunnel config
+  with encrypted identity/token storage, authenticated retirement queue and
+  bounded cleanup retries
+- [x] Guard-driven automatic hop: policy `HOP` waits for engine ready, idle
+  WARP lane, no active session and tunnel up; disconnect → invalidate proof →
+  fresh identity → import/connect → verify; counts success only on a fresh
+  proof for the new IPv6 within 45 s and reports failures/timeouts to policy
 - [ ] Hot swap: rebuild config without tearing down the TUN; rekey budget
 - [ ] Keeper loop: handshake/tx-rx counters, proof before rotation counts
 
@@ -74,7 +81,8 @@ source only · `[ ]` planned.
   (`GuardPolicy.kt`) with JVM tests aligned to the Python spec
 - [x] Wall ledger: parse engine SSE/JSON errors + status codes, dedupe by
   session/kind, persist encrypted policy state and queue
-- [ ] 10 s guard loop: cooldown, live-turn lease, idle wait, rotate
+- [~] Guard loop: 3 s status ticks with cooldown, idle/active-session wait,
+  automatic hop worker and proof timeout; live-turn lease still planned
 - [x] Free-limit deadline: stated retry clamp 15 s–3 h, else 00:00 UTC
 - [x] Account-wide detection (retry ≥ 10 min) and ladder pauses
 - [x] Hold/retry queue: resume one text-only prompt after a proven hop to a

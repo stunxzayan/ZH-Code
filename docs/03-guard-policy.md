@@ -73,8 +73,14 @@ All decisions return a human-readable reason so the UI can display it.
 - `on_hop_ok(now)`: clears the failure streak, records the time.
 - `on_hop_failed()`: increments the streak; at 5 consecutive failures the
   policy backs off for 120 s.
-- The app's rotation engine (sibling module of this policy) will only count a
-  hop once egress proof shows traffic on the new `/64`.
+- The guard's rotation orchestrator counts a hop only once a fresh egress
+  proof shows traffic on the new `/64` (within 45 s); failed/timed-out hops
+  increment the failure streak, and a reused IPv6 never counts as a hop.
+- A `HOP` rotates only while the engine is ready, lane idle/unpaused in WARP
+  mode, tunnel up and no engine session is active; it disconnects, invalidates
+  the old proof, registers a fresh identity, installs/connects the new config
+  and requests verification. Failure paths reconnect or leave the tunnel
+  fail-closed without claiming success.
 
 ## 6. What the guard will never do
 

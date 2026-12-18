@@ -177,6 +177,9 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                     if (guard.reason.isNotBlank()) {
                         Text(guard.reason, style = MaterialTheme.typography.bodySmall)
                     }
+                    if (guard.hopState.isNotBlank()) {
+                        Text(guard.hopState, style = MaterialTheme.typography.bodySmall)
+                    }
                     Text("Held prompts ${guard.heldCount} · ready ${guard.resumableCount} · free hops ${guard.hopsSpent}/2")
                     if (guard.lastProofAtMs > 0L) {
                         Text("Last route proof ${guard.lastProofSource ?: "verified"}", style = MaterialTheme.typography.bodySmall)
@@ -189,7 +192,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                             color = MaterialTheme.colorScheme.error)
                     }
                     Text("The guard watches authenticated engine wall events and keeps bounded policy state across restarts. It holds only text-only free-limit prompts and replays one only while the lane is idle and a fresh route proof shows a different tunnel address. Attachments, agents and skills are never replayed automatically.", style = MaterialTheme.typography.bodySmall)
-                    Text("When the policy asks for a hop, register a fresh WARP identity, reconnect and verify egress. Provider limits remain visible in chat.", style = MaterialTheme.typography.bodySmall)
+                    Text("When the policy asks for a hop while the WARP tunnel is connected and the lane is idle with no active session, the guard registers a fresh identity, reconnects and waits for a fresh route proof before counting the hop. Provider limits remain visible in chat.", style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (tab == 2) Panel {

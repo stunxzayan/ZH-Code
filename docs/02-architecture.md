@@ -76,7 +76,8 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `guard/GuardEventParser.kt`, `guard/GuardRuntime.kt` | Real/legacy engine event extraction, dedupe, policy state, hold wiring |
 | `guard/WallLedger.kt`, `guard/GuardStateStore.kt`, `guard/ResumeQueue.kt` | Encrypted bounded ledger, policy state and held-prompt queue |
 | `guard/PromptHistory.kt`, `guard/RouteProofGate.kt`, `guard/Ipv6Text.kt` | Text-only latest-prompt extraction, proof/idle/address gate, RFC 5952 normalization |
-| `guard/GuardEngineActions.kt`, `guard/GuardService.kt` | Active-session/resume API checks and foreground SSE/status/resume worker |
+| `guard/RotationOrchestrator.kt` | Fail-closed automatic hop (disconnect, fresh WARP identity, reconnect, verify) and proof-timeout gate |
+| `guard/GuardEngineActions.kt`, `guard/GuardService.kt` | Active-session/resume API checks, foreground SSE/status/resume and automatic-hop workers |
 
 Automatic WARP registration now builds a validated wg-quick config (IPv6
 `/128`, optional IPv4 `/32`, advertised endpoint/ports, WARP DNS, MTU 1280),
@@ -84,10 +85,12 @@ stores the identity and token encrypted, and queues replaced identities for
 bearer-authenticated deletion with bounded retries. The foreground guard
 consumes authenticated engine SSE events, dedupes one wall's retry/step/
 execution variants by session and kind, persists encrypted ledger/policy/held
-prompts, and resumes at most one held text-only prompt only after fresh idle
-lane proof for a different tunnel address while the session is inactive.
-Still planned: identity pool, hot swap and wiring policy `HOP` decisions to
-automatic rotation (see roadmap).
+prompts, resumes at most one held text-only prompt only after fresh idle
+lane proof for a different tunnel address while the session is inactive, and
+executes a policy `HOP` while the lane is idle with no active session by
+registering a fresh WARP identity, reconnecting and waiting for a fresh proof
+of the new address. Still planned: identity pool, handshake keeper and hot
+swap without tearing down the TUN (see roadmap).
 
 ### 2.2 Termux side (`host/`, `lane/`)
 
@@ -161,9 +164,15 @@ IPv6 source in WARP mode).
    wall is held. It is replayed only after the lane is idle and a fresh WARP
    proof matching the current tunnel IPv6 shows an address different from the
    held address, the proof is newer than the hold, and the session is absent
-   from `/api/session/active`. The app can register a WARP identity
-   automatically and import its encrypted config; automatically acting on a
-   `HOP` decision through a rotation/hot-swap loop is still planned.
+   from `/api/session/active`. A `HOP` action runs automatically only when
+   the engine is ready, lane healthy/idle/unpaused in WARP mode, the tunnel is
+   up and no engine session is active. It disconnects, invalidates the old
+   proof, registers a fresh WARP identity, installs/connects the new config
+   and requests verification; the hop is marked successful only when a fresh
+   proof for the new address arrives within 45 s. Failure or timeout counts
+   against `failedHops` (backoff after 5). A reused IPv6 or failed route probe
+   never counts as a successful hop. Identity pool, keeper and hot swap
+   without a tunnel teardown remain planned.
 
 ## 5. Security and correctness choices for ZH Code
 
