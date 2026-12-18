@@ -23,10 +23,10 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`docs/03-guard-policy.md`](docs/03-guard-policy.md) | Wall types, rotation limits, wait ladder | spec |
 | [`docs/04-roadmap.md`](docs/04-roadmap.md) | Build order from 0 to 100 | living |
 | [`docs/05-upgrade-progress.md`](docs/05-upgrade-progress.md) | Upgrade checkpoint against ZappCode with verified evidence | living |
-| [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **11 tests pass** |
-| [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **16 tests pass** |
+| [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **12 tests pass** |
+| [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **14 host tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration, guard policy, authenticated WebView, session backup) | **31 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration, guard policy/event loop, authenticated WebView, session backup) | **92 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 
 ## Quickstart (Termux)
 
@@ -73,6 +73,14 @@ two tries the guard stops rotating and waits for the reset (00:00 UTC if not
 stated). Subscription, per-model budget, workspace and rate limits never
 rotate. Every decision is returned with a reason the UI can display.
 
+The foreground guard consumes authenticated engine SSE events, dedupes the
+retry/step/execution variants of one wall by session and kind, and encrypts
+its ledger, policy state and held-prompt queue. Only a text-only free-limit
+prompt is held. It is replayed only while the engine is ready, the lane is
+idle with a fresh WARP proof matching the tunnel's IPv6 address, and that proof
+is both newer than the wall and for a different address; attachments, agents
+and skills are never silently replayed.
+
 ## Principles
 
 - **Measured, not guessed** — status comes from real probes (lane `/__zh/status`,
@@ -87,11 +95,12 @@ rotate. Every decision is returned with a reason the UI can display.
 
 ## Status
 
-- Verified locally: lane 11 tests, host 14 tests, guard 16 tests, 31 Kotlin
-  JVM tests (WARP client/config/manager and guard policy/parser), a live
-  WARP registration + authenticated deletion probe, and an opt-in smoke run
-  against the pinned engine 2.4.1 (auth rejection, browser pairing, session
-  export/import).
+- Verified locally: lane 12 tests, host 14 tests, guard 18 tests, 92 Kotlin
+  JVM tests (WARP client/config/manager, SSE/event parsing, guard policy,
+  ledger/runtime/state store, resume queue, proof gate, IPv6 canonicalization,
+  prompt filtering and lane proof fields), a live WARP registration +
+  authenticated deletion probe, and an opt-in smoke run against the pinned
+  engine 2.4.1 (auth rejection, browser pairing, session export/import).
 - Verified in GitHub Actions: host/lane/guard tests, Android unit tests,
   release lint, debug and release APK builds.
 - Implemented in the app: isolated setup, per-install device token, hardened
@@ -99,10 +108,14 @@ rotate. Every decision is returned with a reason the UI can display.
   application selector, automatic Cloudflare WARP registration with encrypted
   identity/token storage and authenticated retirement of replaced identities,
   Kotlin guard policy/classifier mirroring the executable spec, authenticated
-  lane status, session backup UI, and socket-bound tunnel proof.
-- Still planned: identity pool and rotation loop consuming engine wall events,
-  hot swap/keeper, signed release/update feed, and physical-device end-to-end
-  verification. See the [roadmap](docs/04-roadmap.md).
+  engine SSE ingestion with an encrypted deduped ledger/policy/held-prompt
+  queue, proof-gated text-only prompt resume, authenticated lane status with
+  canonical IPv6 proof fields, session backup UI, and socket-bound tunnel proof.
+- Still planned: automatic rotation orchestration from guard decisions (the
+  policy currently classifies/holds/resumes but does not itself register or
+  hot-swap a tunnel), identity pool and keeper, signed release/update feed,
+  and physical-device end-to-end verification. See the
+  [roadmap](docs/04-roadmap.md).
 
 ## License
 

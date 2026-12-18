@@ -82,3 +82,36 @@ All decisions return a human-readable reason so the UI can display it.
 - Hop more than twice for one free-limit window.
 - Report a made-up number: every displayed status is a measurement.
 - Kill a live request to rotate: rotations wait for idle.
+- Replay attachments, agents or skills; malformed prompt/attachment fields are
+  treated as non-resumable.
+- Resume on re-verification of the same address or on a proof that is not
+  newer than the wall.
+
+## 7. Event ingestion and guarded resume
+
+- **Engine events**: the authenticated loopback SSE stream is parsed
+  incrementally with bounded line/data sizes. Real 2.4.1 failure event types
+  (`session.step.failed`, `session.execution.failed`, `session.retry.scheduled`,
+  `session.compaction.failed`, `session.step.ended`) and legacy ZappCode shapes
+  (`session.error`, `message.error`) are supported. Error structure is read
+  from `data.error`, root `error` and `properties.error`, including provider
+  adapter `response.body` strings and narrow `provider.quota` wrappers.
+- **Dedupe**: the wall ledger claims one wall per session and wall kind within
+  `REWALL_MS = 180 s`, so retry/step/execution variants of one wall count once
+  while a distinct later wall or different wall kind counts again. Claims,
+  policy counters and held prompts are encrypted and bounded.
+- **Held prompt**: only a free-limit wall with a bounded session id while WARP
+  and the tunnel are up captures the current tunnel IPv6 as the held address.
+  Only the newest user message is eligible, and it must be plain text with any
+  present `files`/`agents`/`skills` fields strictly empty.
+- **Resume gate**: resume requires the engine ready, lane healthy, unpaused
+  and idle (no connections other than the status probe itself,
+  `busyConnections == 0`), tunnel up, and a fresh (≤ 120 s) verified WARP
+  proof whose canonical IPv6 source matches the current tunnel expected IPv6.
+  The proof must be newer than the hold and show an address different from
+  the held address. The lane/proof/tunnel are re-checked immediately before
+  the single POST per cycle, and the target session must be absent from
+  `/api/session/active`. A `200` response is accepted only when the admitted
+  inbox user shape matches the session; permanent `400/404/409` (and other
+  non-retryable 4xx) discard the entry, while `401/403/408/425/429` and `5xx`
+  retry with bounded backoff.

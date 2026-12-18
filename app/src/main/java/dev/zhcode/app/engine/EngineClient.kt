@@ -9,15 +9,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+class EngineRequestException(val code: Int, message: String) : Exception(message)
+
 object EngineClient {
     fun authorization(token: String): String = "Basic " + Base64.getEncoder().encodeToString("opencode:$token".toByteArray())
 
     suspend fun request(token: String, path: String, method: String = "GET", body: ByteArray? = null,
-                        limit: Int = 2 * 1024 * 1024): JSONObject = withContext(Dispatchers.IO) {
+                        limit: Int = 2 * 1024 * 1024, readTimeoutMs: Int = 30_000): JSONObject = withContext(Dispatchers.IO) {
         require(path.startsWith("/api/") && EngineEndpoint.isLocal(EngineEndpoint.ORIGIN + path))
+        require(readTimeoutMs in 1_000..120_000) { "Invalid engine read timeout" }
+        require(limit in 1..32 * 1024 * 1024) { "Invalid engine response limit" }
         val connection = (URL(EngineEndpoint.ORIGIN + path).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
             connectTimeout = 3000
-            readTimeout = 30_000
+            readTimeout = readTimeoutMs
             instanceFollowRedirects = false
             requestMethod = method
             setRequestProperty("Authorization", authorization(token))
@@ -31,12 +35,14 @@ object EngineClient {
         try {
             if (body != null) connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
-            check(code in 200..299) {
-                when (code) {
+            if (code !in 200..299) {
+                runCatching { connection.errorStream?.use { it.readBounded(2_048) } }
+                val message = when (code) {
                     401, 403 -> "The engine rejected the device token."
                     409 -> "This session already exists. The existing session was kept."
                     else -> "The engine returned HTTP $code."
                 }
+                throw EngineRequestException(code, message)
             }
             JSONObject(connection.inputStream.use { it.readBounded(limit).toString(Charsets.UTF_8) })
         } finally { connection.disconnect() }

@@ -28,6 +28,7 @@ from enum import Enum
 from typing import Any, Iterable, Optional
 import calendar
 import datetime as _dt
+import re
 
 
 # ---------------------------------------------------------------------------
@@ -93,14 +94,22 @@ class Wall:
 # ---------------------------------------------------------------------------
 
 _NEEDLES: tuple[tuple[str, WallKind, bool], ...] = (
+    ("provider.free-limit", WallKind.FREE, False),
     ("free usage limit reached", WallKind.FREE, False),
     ("freeusagelimiterror", WallKind.FREE, False),
+    ("provider.go-limit", WallKind.GO, False),
     ("gousagelimiterror", WallKind.GO, False),
+    ("provider.workspace-limit", WallKind.WORKSPACE, False),
     ("workspace usage limit reached", WallKind.WORKSPACE, False),
+    ("provider.model-budget-limit", WallKind.BUDGET, True),
     ("you've reached the spend limit for this model", WallKind.BUDGET, True),
+    ("provider.budget-limit", WallKind.BUDGET, False),
     ("budgetlimiterror", WallKind.BUDGET, False),
+    ("provider.rate-limit", WallKind.RATE, False),
     ("ratelimiterror", WallKind.RATE, False),
     ("rate limit", WallKind.RATE, False),
+    ("provider.chatgpt-limit", WallKind.CHATGPT, False),
+    ("provider.quota", WallKind.OTHER, False),
     ("requires more credits", WallKind.OTHER, False),
     ("can only afford", WallKind.OTHER, False),
     ("settings/credits", WallKind.OTHER, False),
@@ -115,6 +124,8 @@ _WALL_HINT_WORDS = (
     "credits",
 )
 
+_COVERAGE_MODELS = re.compile(r'"coverage"\s*:\s*"models"')
+
 
 def classify_text(text: str, status: Optional[int] = None, retry_after_ms: Optional[int] = None) -> Optional[Wall]:
     """Return a Wall when *text* describes a provider usage limit, else None."""
@@ -123,6 +134,7 @@ def classify_text(text: str, status: Optional[int] = None, retry_after_ms: Optio
     lowered = text.lower()
     for needle, kind, per_model in _NEEDLES:
         if needle in lowered:
+            per_model = per_model or (kind is WallKind.BUDGET and _COVERAGE_MODELS.search(lowered) is not None)
             return Wall(kind=kind, message=text[:300], status=status, retry_after_ms=retry_after_ms, per_model=per_model)
     if any(word in lowered for word in _WALL_HINT_WORDS):
         return Wall(kind=WallKind.OTHER, message=text[:300], status=status, retry_after_ms=retry_after_ms)
@@ -166,22 +178,120 @@ def _iter_error_strings(node: Any) -> Iterable[str]:
             yield from _iter_error_strings(value)
 
 
+def _iter_key_strings(node: Any, key: str) -> Iterable[str]:
+    """Yield string values stored under *key* at any nesting depth."""
+    if isinstance(node, dict):
+        for name, value in node.items():
+            if name == key and isinstance(value, str):
+                yield value
+            else:
+                yield from _iter_key_strings(value, key)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _iter_key_strings(value, key)
+
+
+def _message_from(payload: Any) -> Optional[str]:
+    for message in _iter_key_strings(payload, "message"):
+        if message.strip():
+            return message
+    return None
+
+
+def _body_wall(payload: Any, status: Optional[int], retry: Optional[int]) -> Optional[Wall]:
+    """Provider-adapter error bodies take precedence over the wrapper type."""
+    bodies = list(_iter_key_strings(payload, "body"))
+    if not bodies:
+        return None
+    body = "\n".join(bodies)
+    lowered = body.lower()
+    message = _message_from(payload) or body
+    if "freeusagelimiterror" in lowered:
+        return Wall(kind=WallKind.FREE, message=message[:300], status=status, retry_after_ms=retry)
+    if "budgetlimiterror" in lowered:
+        return Wall(
+            kind=WallKind.BUDGET,
+            message=message[:300],
+            status=status,
+            retry_after_ms=retry,
+            per_model=_COVERAGE_MODELS.search(lowered) is not None,
+        )
+    if "gousagelimiterror" in lowered:
+        return Wall(kind=WallKind.GO, message=message[:300], status=status, retry_after_ms=retry)
+    return None
+
+
+def _narrow_by_text(message: str, status: Optional[int], retry: Optional[int]) -> Optional[Wall]:
+    if not message.strip():
+        return None
+    lowered = message.lower()
+    if "free usage limit reached" in lowered or "freeusagelimiterror" in lowered:
+        return Wall(kind=WallKind.FREE, message=message[:300], status=status, retry_after_ms=retry)
+    if "workspace usage limit reached" in lowered or "budgetlimiterror" in lowered:
+        return Wall(kind=WallKind.BUDGET, message=message[:300], status=status, retry_after_ms=retry)
+    if "you've reached the spend limit for this model" in lowered:
+        return Wall(kind=WallKind.BUDGET, message=message[:300], status=status, retry_after_ms=retry, per_model=True)
+    if "gousagelimiterror" in lowered:
+        return Wall(kind=WallKind.GO, message=message[:300], status=status, retry_after_ms=retry)
+    if any(phrase in lowered for phrase in ("requires more credits", "can only afford", "settings/credits")):
+        return Wall(kind=WallKind.OTHER, message=message[:300], status=status, retry_after_ms=retry)
+    return None
+
+
+def _typed_wall(payload: Any, status: Optional[int], retry: Optional[int]) -> Optional[Wall]:
+    types = list(_iter_key_strings(payload, "type"))
+    if not types:
+        return None
+    message = _message_from(payload) or ""
+    for wall_type in types:
+        if wall_type == "provider.free-limit":
+            return Wall(kind=WallKind.FREE, message=message or wall_type, status=status, retry_after_ms=retry)
+        if wall_type == "provider.go-limit":
+            return Wall(kind=WallKind.GO, message=message or wall_type, status=status, retry_after_ms=retry)
+        if wall_type == "provider.budget-limit":
+            return Wall(kind=WallKind.BUDGET, message=message or wall_type, status=status, retry_after_ms=retry)
+        if wall_type == "provider.model-budget-limit":
+            return Wall(
+                kind=WallKind.BUDGET,
+                message=message or wall_type,
+                status=status,
+                retry_after_ms=retry,
+                per_model=True,
+            )
+        if wall_type == "provider.rate-limit":
+            return Wall(kind=WallKind.RATE, message=message or wall_type, status=status, retry_after_ms=retry)
+        if wall_type == "provider.chatgpt-limit":
+            return Wall(kind=WallKind.CHATGPT, message=message or wall_type, status=status, retry_after_ms=retry)
+        if wall_type == "provider.workspace-limit":
+            return Wall(kind=WallKind.WORKSPACE, message=message or wall_type, status=status, retry_after_ms=retry)
+        if wall_type == "provider.quota":
+            return _narrow_by_text(message, status, retry) or Wall(
+                kind=WallKind.OTHER,
+                message=message or wall_type,
+                status=status,
+                retry_after_ms=retry,
+            )
+    return None
+
+
 def classify_response(payload: Any, status: Optional[int] = None) -> Optional[Wall]:
     """Classify a decoded JSON error payload (nested error/data shapes accepted)."""
-    if not isinstance(payload, (dict, list, str)):
+    if isinstance(payload, str):
+        return classify_text(payload, status=status)
+    if not isinstance(payload, (dict, list)):
         return None
 
     retry = _retry_after_from(payload)
+    wall = _body_wall(payload, status, retry)
+    if wall is not None:
+        return wall
+    wall = _typed_wall(payload, status, retry)
+    if wall is not None:
+        return wall
     texts = list(_iter_error_strings(payload))
-    joined = "\n".join(texts)
-    wall = classify_text(joined, status=status, retry_after_ms=retry)
-    if wall is None:
+    if not texts:
         return None
-    # Prefer the most specific kind when several words appear in a generic envelope.
-    for needle, kind, per_model in _NEEDLES:
-        if needle in joined.lower():
-            return Wall(kind=kind, message=joined[:300], status=status, retry_after_ms=retry, per_model=per_model)
-    return wall
+    return classify_text("\n".join(texts), status=status, retry_after_ms=retry)
 
 
 def is_wall_response(payload: Any, status: Optional[int] = None) -> bool:
@@ -233,6 +343,7 @@ class GuardState:
     pause_until_ms: int = 0
     account_wide_until_ms: int = 0
     rungs_taken: int = 0
+    window_reset_at_ms: int = 0
 
 
 @dataclass
@@ -251,6 +362,16 @@ class GuardPolicy:
     def paused(self, now_ms: int) -> bool:
         return self.state.pause_until_ms > now_ms
 
+    def window_expired(self, now_ms: int) -> bool:
+        return self.state.window_reset_at_ms > 0 and now_ms >= self.state.window_reset_at_ms
+
+    def poll(self, now_ms: int) -> bool:
+        """Apply a free-window reset when the stored deadline has passed."""
+        if not self.window_expired(now_ms):
+            return False
+        self.on_new_free_window()
+        return True
+
     # -- wall handling -----------------------------------------------------
     def on_wall(self, wall: Wall, now_ms: int) -> Decision:
         """Decide what to do after the server reports *wall*.
@@ -260,10 +381,13 @@ class GuardPolicy:
           hop   - rotate the egress address (bounded, idle-only)
           pause - stop hopping and wait for the provider window to reset
         """
+        if self.window_expired(now_ms):
+            self.on_new_free_window()
         if self.paused(now_ms):
             return Decision("wait", f"paused for {ceil_s(self.state.pause_until_ms - now_ms)}s more", self.state.pause_until_ms)
 
         if wall.kind is WallKind.FREE:
+            self.state.window_reset_at_ms = free_limit_deadline_ms(wall, now_ms)
             if wall.account_wide:
                 self.state.account_wide_until_ms = free_limit_deadline_ms(wall, now_ms)
                 if self.state.free_hops_spent >= FREE_WALL_HOPS_MAX:
@@ -331,6 +455,7 @@ class GuardPolicy:
         self.state.free_rebuilds_spent = 0
         self.state.rungs_taken = 0
         self.state.account_wide_until_ms = 0
+        self.state.window_reset_at_ms = 0
         self.state.pause_until_ms = 0
 
 

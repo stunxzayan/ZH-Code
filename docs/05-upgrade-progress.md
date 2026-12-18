@@ -54,25 +54,61 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   identities with bearer auth (`204`/`404` = gone). The guard tab can
   register automatically when idle/disconnected and shows saved status.
 - **Kotlin guard policy**: `GuardPolicy.kt` ports the Python constants,
-  state, cooldown/backoff, account-wide/free ladder, per-model budget
-  and UTC-midnight helpers; `Wall.kt` adds the missing `chatgpt` rule,
-  bounded nested JSON/list classification and retry-after extraction;
-  Python `classify_response` now extracts retry-after from list payloads
-  too, keeping both implementations aligned. 31 Kotlin JVM tests pass.
+  state, cooldown/backoff, account-wide/free ladder, per-model budget, free
+  window deadline (`window_reset_at_ms`/`poll`) and UTC-midnight helpers;
+  `Wall.kt` adds body-first provider adapter body classification
+  (`FreeUsageLimitError`/`BudgetLimitError` coverage-models per-model/
+  `GoUsageLimitError`), typed `provider.*` errors including narrowed
+  `provider.quota`, `chatgpt` rule, bounded nested JSON/list classification
+  and retry-after extraction. Python `classify_response` mirrors the same
+  body-first/typed order and coverage-models rule.
+- **Engine event ingestion and guarded resume**: `EngineEventStream` +
+  `SseParser` consume authenticated loopback `/api/event` SSE with bounded
+  lines/data and cancellation-safe disconnect. `GuardEventParser` extracts
+  real 2.4.1 failure events (`session.step.failed`,
+  `session.execution.failed`, `session.retry.scheduled`,
+  `session.compaction.failed`, `session.step.ended`) plus legacy
+  `session.error`/`message.error` and nested `data.error`/`properties.error`
+  shapes. `WallLedger` dedupes by session+kind within 180 s; `GuardStateStore`,
+  `ResumeQueue` and `WallLedger` persist encrypted bounded state via
+  `EncryptedTextStore`. `GuardRuntime` wires ledger, policy and holds;
+  `GuardService` runs SSE/status/wall/resume workers (resume POST isolated from
+  health checks). `RouteProofGate`/`Ipv6Text` require canonical IPv6, fresh
+  (≤ 120 s) verified WARP proof matching the current tunnel expected address,
+  idle/unpaused lane, proof newer than the hold and a different proven
+  address. `PromptHistory` allows only plain text with empty
+  `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
+  and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
+  retries transient failures with bounded backoff. 92 Kotlin JVM tests pass
+  locally.
+- **Lane proof fields**: `zh_lane` validates the proof `checked_at` and IPv6
+  `source` (via `inet_pton`) before exposing `proof_at`/`proof_source`; both
+  reset when stale/invalid. Kotlin `LaneStatus` parses integral epoch seconds,
+  canonicalizes the source via RFC 5952 normalization, and clears both when
+  unverified.
 - **CI**: `.github/workflows/verify.yml` runs lane, host and guard tests, plus
   Android unit tests, release lint, and debug/release APK builds.
 
 ## Evidence
 
-- `make -C lane test`: 11/11 passing, including the previously failing
-  `test_duplex_and_half_close`.
+- `make -C lane test`: 12/12 passing, including `/__zh/status` proof
+  freshness/IPv6 validation, the previously failing `test_duplex_and_half_close`,
+  and real CONNECT tests.
 - `python3 -m unittest discover -s host/tests -p 'test_*.py'`: 14/14 passing
   (including IPv6 value-equivalence route proofs).
-- `python3 guard/tests/test_guard.py`: 16/16 passing (including nested-list
-  retry-after and ChatGPT classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 31/31
-  passing (`GuardPolicyTest`, `WarpClientTest` with a fake loopback HTTP
-  server, `WarpConfigTest`, `WarpManagerTest`).
+- `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
+  provider quota/budget wrappers, nested-list retry-after and ChatGPT
+  classification).
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 92/92
+  passing (`GuardPolicyTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
+  `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`,
+  `WallLedgerTest`, `RouteProofGateTest`, `PromptHistoryTest`,
+  `Ipv6TextTest`, `LaneStatusTest`, `SseParserTest`, `WarpClientTest` with a
+  fake loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, plus
+  existing engine contract/session tests). Malformed persistence documents
+  and attachment fields fail closed; legacy held entries without an address
+  are retained but never resumable, and encrypted persistence boundaries are
+  tested through in-memory fakes.
 - Live WARP probe from the same JVM client against the production endpoint:
   registration returned id/token/config/endpoint; built config parsed;
   authenticated `DELETE /reg/{id}` returned success (probe identity deleted,
@@ -81,16 +117,15 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pinned engine version, wrong-password rejection, browser pairing page,
   session creation/list/export/import against the real engine, with no model
   calls or provider credentials.
-- GitHub Actions run `50143069780` (`65c56d1`): both `host` and `android`
-  jobs passed — lane/host/guard tests, Android JVM unit tests, release lint,
-  and debug/release APK builds.
+- GitHub Actions run `50150764920` / PR run `50150780976` (`db3bc9f`): both
+  `host` and `android` jobs passed — lane/host/guard tests, Android JVM unit
+  tests, release lint, and debug/release APK builds. This increment is
+  re-verified on push.
 
 ## Remaining before a complete ZappCode replacement
 
 - Identity pool, `/64` rotation, handshake keeper and hot swap; automatic
-  registration/build/cleanup is implemented but not yet rotation-driven.
-- Kotlin guard loop consuming real engine limit events (SSE/JSON errors),
-  persisting the wall ledger, and resuming held prompts after a proven route
-  change.
+  registration/build/cleanup and guard decision/ingestion/resume exist, but a
+  policy `HOP` decision is not yet wired to automatic tunnel rotation.
 - Signed release APK and update feed; physical-device end-to-end test with
   Termux and WireGuard-Go (this environment has no Android device/SDK).

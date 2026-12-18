@@ -100,6 +100,36 @@ std::string json_string_value(const std::string& json, const std::string& key) {
     return json.substr(pos + 1, end - pos - 1);
 }
 
+// Parse a non-negative integer field from the small route proof document.
+long long json_integer_value(const std::string& json, const std::string& key) {
+    std::string needle = "\"" + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return 0;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return 0;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' ||
+                                 json[pos] == '\r' || json[pos] == '\n')) ++pos;
+    if (pos >= json.size() || !std::isdigit(static_cast<unsigned char>(json[pos]))) return 0;
+    long long value = 0;
+    size_t digits = 0;
+    while (pos < json.size() && std::isdigit(static_cast<unsigned char>(json[pos])) && digits < 15) {
+        value = value * 10 + (json[pos] - '0');
+        ++pos;
+        ++digits;
+    }
+    return value;
+}
+
+bool looks_like_ipv6(const std::string& text) {
+    if (text.size() < 2 || text.size() > 45 || text.find(':') == std::string::npos) return false;
+    if (!std::all_of(text.begin(), text.end(), [](unsigned char c) {
+        return std::isxdigit(c) || c == ':';
+    })) return false;
+    struct in6_addr parsed {};
+    return ::inet_pton(AF_INET6, text.c_str(), &parsed) == 1;
+}
+
 struct Config {
     std::string mode = "direct";
     bool strict = false;
@@ -184,11 +214,17 @@ std::string status_body() {
         downloaded = static_cast<uint64_t>(progress.st_size);
     }
     const bool numeric_total = !total.empty() && total.size() < 16 && std::all_of(total.begin(), total.end(), [](unsigned char c) { return std::isdigit(c); });
-    const std::string proof = read_small(g_home + "/.zh/route-proof.json", 2048);
+    const std::string proof_path = g_home + "/.zh/route-proof.json";
+    const std::string proof = read_small(proof_path, 2048);
     struct stat proof_stat {};
-    const bool proof_fresh = ::stat((g_home + "/.zh/route-proof.json").c_str(), &proof_stat) == 0 &&
-        std::time(nullptr) >= proof_stat.st_mtime && std::time(nullptr) - proof_stat.st_mtime < 120;
-    const bool verified = cfg.mode == "warp" && proof_fresh && proof.find("\"verified\":true") != std::string::npos;
+    const long long now_s = static_cast<long long>(std::time(nullptr));
+    const bool proof_file_fresh = ::stat(proof_path.c_str(), &proof_stat) == 0 &&
+        now_s >= proof_stat.st_mtime && now_s - proof_stat.st_mtime < 120;
+    const long long checked_at = json_integer_value(proof, "checked_at");
+    const bool proof_time_fresh = checked_at > 0 && now_s >= checked_at && now_s - checked_at <= 120;
+    const std::string proof_source = json_string_value(proof, "source");
+    const bool verified = cfg.mode == "warp" && proof_file_fresh && proof_time_fresh &&
+        proof.find("\"verified\":true") != std::string::npos && looks_like_ipv6(proof_source);
     os << "{"
        << "\"ok\":true,"
        << "\"name\":\"zh_lane\","
@@ -196,6 +232,8 @@ std::string status_body() {
        << "\"strict\":" << (cfg.strict ? "true" : "false") << ","
        << "\"paused\":" << (cfg.paused ? "true" : "false") << ","
        << "\"tunnel_verified\":" << (verified ? "true" : "false") << ","
+       << "\"proof_at\":" << (verified ? checked_at : 0) << ","
+       << "\"proof_source\":\"" << json_escape(verified ? proof_source : std::string()) << "\","
        << "\"active\":" << g_active.load() << ","
        << "\"capacity\":" << kMaxClients << ","
        << "\"host_stage\":\"" << json_escape(stage_name) << "\","

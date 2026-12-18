@@ -6,53 +6,104 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import dev.zhcode.app.lane.LaneClient
+import androidx.core.app.ServiceCompat
 import dev.zhcode.app.engine.DeviceIdentity
 import dev.zhcode.app.engine.EngineClient
+import dev.zhcode.app.engine.EngineEventStream
 import dev.zhcode.app.engine.EngineHealth
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import dev.zhcode.app.lane.LaneClient
+import dev.zhcode.app.lane.LaneStatus
+import dev.zhcode.app.vpn.TunnelController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/** Observable guard state for the UI and notification. */
+data class GuardRuntimeStatus(
+    val eventStream: String = "Stopped",
+    val lastEventAtMs: Long = 0L,
+    val wallType: String? = null,
+    val decision: String? = null,
+    val reason: String = "",
+    val wallCount: Long = 0L,
+    val heldCount: Int = 0,
+    val resumableCount: Int = 0,
+    val lastHeldAtMs: Long = 0L,
+    val lastResumedAtMs: Long = 0L,
+    val lastResumedSession: String? = null,
+    val lastProofAtMs: Long = 0L,
+    val lastProofSource: String? = null,
+    val hopsSpent: Int = 0,
+    val windowResetAtMs: Long = 0L,
+    val lastError: String? = null,
+)
+
 /**
- * Foreground watchdog that keeps the Termux lane and engine observable and
- * drives the guard tick. The policy itself lives in Wall/WallParser (and
- * guard/zh_guard.py as the executable spec).
+ * Foreground watchdog that keeps the Termux lane and engine observable,
+ * consumes authenticated engine SSE wall events, applies the bounded guard
+ * policy, persists wall/policy/resume state, and replays held text-only
+ * prompts only after a fresh route proof shows a different tunnel address
+ * while the lane is idle and the session is not already running.
  */
 class GuardService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var lastLaneUp: Boolean? = null
+    private lateinit var tunnel: TunnelController
+    private lateinit var runtime: GuardRuntime
+    private lateinit var events: Channel<GuardWallEvent>
+    private lateinit var resumeSignals: Channel<Unit>
+
+    @Volatile private var latestToken = ""
+    @Volatile private var latestLane: LaneStatus? = null
+    @Volatile private var latestEngine: EngineHealth = EngineHealth.UNAVAILABLE
+    @Volatile private var resumeNotBeforeMs = 0L
+    @Volatile private var resumeBackoffMs = RESUME_RETRY_MS
+    @Volatile private var lastHealthText = "Starting guard…"
+    @Volatile private var lastNotificationText = ""
 
     override fun onCreate() {
         super.onCreate()
         mutableRunning.value = true
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("Starting guard…"))
-        scope.launch {
-            while (isActive) {
-                val lane = LaneClient.laneStatus()
-                val engine = EngineClient.health(DeviceIdentity.token(this@GuardService))
-                val up = lane?.ok == true && engine == EngineHealth.READY
-                if (up != lastLaneUp) {
-                    lastLaneUp = up
-                    updateNotification(
-                        if (up) "Engine connected · lane ${lane?.mode}"
-                        else "${engine.label} · lane ${if (lane?.ok == true) "connected" else "unavailable"}"
-                    )
-                }
-                delay(TICK_MS)
-            }
+        startForegroundCompat(buildNotification("Starting guard…"))
+        updateStatus { it.copy(eventStream = "Starting", lastError = null) }
+        tunnel = TunnelController.get(this)
+        val stateStore = GuardStateStore(EncryptedTextStore(applicationContext, "guard-state.enc", "zh-guard-state"))
+        val ledgerStore = EncryptedTextStore(applicationContext, "wall-ledger.enc", "zh-ledger")
+        val resumeStore = EncryptedTextStore(applicationContext, "resume.enc", "zh-resume")
+        runtime = GuardRuntime(WallLedger(ledgerStore), ResumeQueue(resumeStore), stateStore)
+        val now = System.currentTimeMillis()
+        val restored = runtime.snapshot(now)
+        val restoredState = runtime.state()
+        updateStatus {
+            it.copy(
+                heldCount = restored.held.size,
+                resumableCount = runtime.resumable(now).size,
+                lastProofAtMs = restored.lastProvenAtMs,
+                lastProofSource = restored.lastProvenAddress,
+                hopsSpent = restoredState.freeHopsSpent,
+                windowResetAtMs = restoredState.windowResetAtMs,
+            )
         }
+        events = Channel(capacity = 64)
+        resumeSignals = Channel(Channel.CONFLATED)
+        scope.launch { runWallWorker() }
+        scope.launch { runResumeWorker() }
+        scope.launch { runEventStream() }
+        scope.launch { runStatusLoop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,11 +116,349 @@ class GuardService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        if (::events.isInitialized) events.close()
+        if (::resumeSignals.isInitialized) resumeSignals.close()
         mutableRunning.value = false
+        updateStatus { it.copy(eventStream = "Stopped") }
+        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private suspend fun runStatusLoop() {
+        while (scope.isActive) {
+            try {
+                val token = DeviceIdentity.token(this)
+                val lane = LaneClient.laneStatus()
+                val engine = EngineClient.health(token)
+                // Read the clock after the probes so a fresh proof timestamp is
+                // never newer than the tick time that checks it.
+                val now = System.currentTimeMillis()
+                latestToken = token
+                latestLane = lane
+                latestEngine = engine
+                runtime.tick(now)
+                handleProof(lane, now)
+                val snapshot = runtime.snapshot(now)
+                val resumableCount = runtime.resumable(now).size
+                val state = runtime.state()
+                updateStatus {
+                    it.copy(
+                        heldCount = snapshot.held.size,
+                        resumableCount = resumableCount,
+                        hopsSpent = state.freeHopsSpent,
+                        windowResetAtMs = state.windowResetAtMs,
+                    )
+                }
+                val up = lane?.ok == true && engine == EngineHealth.READY
+                lastHealthText = if (up) {
+                    "Engine connected · lane ${lane?.mode}"
+                } else {
+                    "${engine.label} · lane ${if (lane?.ok == true) "connected" else "unavailable"}"
+                }
+                // Resume work runs on its own worker so a slow POST can never
+                // block health checks, route-proof handling or notifications.
+                resumeSignals.trySend(Unit)
+                refreshNotification()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateStatus { it.copy(lastError = error.message?.take(160) ?: "Guard status check failed") }
+                refreshNotification()
+            }
+            delay(TICK_MS)
+        }
+    }
+
+    private suspend fun expectedTunnelIpv6OrNull(): String? = try {
+        Ipv6Text.normalize(tunnel.expectedIpv6())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun tunnelUpOrFalse(): Boolean = try {
+        tunnel.isUp()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    private suspend fun handleProof(lane: LaneStatus?, nowMs: Long) {
+        val status = lane ?: return
+        val expected = expectedTunnelIpv6OrNull() ?: return
+        val source = RouteProofGate.verifiedSource(status, expected, nowMs) ?: return
+        val proofAtMs = status.proofAt * 1_000L
+        if (runtime.markProven(proofAtMs, source)) {
+            updateStatus {
+                it.copy(
+                    lastProofAtMs = proofAtMs,
+                    lastProofSource = source,
+                    resumableCount = runtime.resumable(nowMs).size,
+                )
+            }
+        }
+    }
+
+    private suspend fun maybeResume(engine: EngineHealth, lane: LaneStatus?, token: String, nowMs: Long) {
+        if (engine != EngineHealth.READY || token.isEmpty()) return
+        if (nowMs < resumeNotBeforeMs) return
+        if (!RouteProofGate.isIdle(lane)) return
+        val expected = expectedTunnelIpv6OrNull() ?: return
+        if (RouteProofGate.resumableSource(lane, expected, nowMs) == null) return
+
+        // First fresh read: never start network work from a stale tick.
+        val first = readLaneOrNull() ?: return
+        val firstAt = System.currentTimeMillis()
+        if (firstAt < resumeNotBeforeMs) return
+        val firstExpected = expectedTunnelIpv6OrNull() ?: return
+        val firstSource = RouteProofGate.resumableSource(first, firstExpected, firstAt) ?: return
+        if (!tunnelUpOrFalse()) return
+        runtime.markProven(first.proofAt * 1_000L, firstSource)
+        if (runtime.resumable(firstAt).isEmpty()) return
+
+        val active = try {
+            GuardEngineActions.activeSessions(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            postponeResume(firstAt)
+            updateStatus { it.copy(lastError = error.message?.take(160) ?: "Could not check active sessions") }
+            refreshNotification()
+            return
+        }
+
+        // Re-check the lane immediately before the POST: the session list call
+        // may have taken long enough for a connection to start or a proof to
+        // expire. Resume at most one held prompt per cycle so the next replay
+        // always sees a fresh idle/proof/active check.
+        val finalLane = readLaneOrNull() ?: return
+        if (finalLane.proofAt < first.proofAt) return
+        val before = System.currentTimeMillis()
+        if (before < resumeNotBeforeMs) return
+        // Re-read the tunnel address too: a hot swap between the first check
+        // and the POST would otherwise validate the proof against an old
+        // expected address that is no longer the tunnel's IPv6 identity.
+        val finalExpected = expectedTunnelIpv6OrNull() ?: return
+        val source = RouteProofGate.resumableSource(finalLane, finalExpected, before) ?: return
+        if (!tunnelUpOrFalse()) return
+        if (expectedTunnelIpv6OrNull() != finalExpected) return
+        runtime.markProven(finalLane.proofAt * 1_000L, source)
+        val item = runtime.resumable(before).firstOrNull { it.sessionId !in active } ?: return
+
+        when (GuardEngineActions.resume(token, item)) {
+            ResumeOutcome.RESUMED -> {
+                val done = System.currentTimeMillis()
+                runtime.markResumed(listOf(item.sessionId), done)
+                resumeBackoffMs = RESUME_RETRY_MS
+                resumeNotBeforeMs = done + RESUME_SUCCESS_COOLDOWN_MS
+                updateStatus {
+                    it.copy(
+                        lastResumedAtMs = done,
+                        lastResumedSession = item.sessionId,
+                        heldCount = runtime.snapshot(done).held.size,
+                        resumableCount = runtime.resumable(done).size,
+                        lastError = null,
+                    )
+                }
+                refreshNotification()
+            }
+            ResumeOutcome.DROP -> {
+                val done = System.currentTimeMillis()
+                runtime.markResumed(listOf(item.sessionId), done)
+                resumeBackoffMs = RESUME_RETRY_MS
+                updateStatus {
+                    it.copy(
+                        heldCount = runtime.snapshot(done).held.size,
+                        resumableCount = runtime.resumable(done).size,
+                        lastError = "Held prompt for ${item.sessionId} was rejected; entry discarded.",
+                    )
+                }
+                refreshNotification()
+            }
+            ResumeOutcome.RETRY -> {
+                val done = System.currentTimeMillis()
+                postponeResume(done)
+                updateStatus { it.copy(lastError = "Resume of ${item.sessionId} will be retried.") }
+                refreshNotification()
+            }
+        }
+    }
+
+    private suspend fun readLaneOrNull(): LaneStatus? = try {
+        LaneClient.laneStatus()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun postponeResume(nowMs: Long) {
+        resumeNotBeforeMs = nowMs + resumeBackoffMs
+        resumeBackoffMs = minOf(resumeBackoffMs * 2, RESUME_MAX_BACKOFF_MS)
+    }
+
+    private suspend fun runResumeWorker() {
+        for (signal in resumeSignals) {
+            try {
+                val token = latestToken
+                if (token.isNotEmpty()) {
+                    maybeResume(latestEngine, latestLane, token, System.currentTimeMillis())
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateStatus { it.copy(lastError = error.message?.take(160) ?: "Guard resume failed") }
+                refreshNotification()
+            }
+        }
+    }
+
+    private suspend fun runEventStream() {
+        var backoff = 1_000L
+        while (scope.isActive) {
+            val token = DeviceIdentity.token(this)
+            val health = EngineClient.health(token)
+            if (health != EngineHealth.READY) {
+                updateStatus { it.copy(eventStream = "Waiting for engine") }
+                delay(HEALTH_RETRY_MS)
+                continue
+            }
+            val startedAt = System.currentTimeMillis()
+            try {
+                EngineEventStream.watch(
+                    token,
+                    onOpen = { updateStatus { it.copy(eventStream = "Connected", lastError = null) } },
+                ) { frame ->
+                    val event = GuardEventParser.parseFrame(frame) ?: return@watch
+                    updateStatus { it.copy(lastEventAtMs = System.currentTimeMillis()) }
+                    if (!events.trySend(event).isSuccess) {
+                        updateStatus { it.copy(lastError = "Guard event queue is full; a wall frame was dropped.") }
+                    }
+                }
+                updateStatus { it.copy(eventStream = "Reconnecting") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateStatus {
+                    it.copy(
+                        eventStream = "Reconnecting",
+                        lastError = error.message?.take(160) ?: "Engine event stream disconnected",
+                    )
+                }
+            }
+            val aliveMs = System.currentTimeMillis() - startedAt
+            backoff = if (aliveMs >= STABLE_STREAM_MS) 1_000L else minOf(backoff * 2, MAX_BACKOFF_MS)
+            delay(backoff)
+        }
+    }
+
+    private suspend fun runWallWorker() {
+        for (event in events) {
+            try {
+                val now = System.currentTimeMillis()
+                val outcome = runtime.onWall(event, now) ?: continue
+                val decision = outcome.decision
+                var held = false
+                var note: String? = null
+                if (event.wall.kind == WallKind.FREE) {
+                    val sessionId = event.sessionId
+                    if (sessionId == null) {
+                        note = "Free-limit wall had no session id; no prompt was held."
+                    } else {
+                        // Capture the tunnel address at wall time, before the
+                        // prompt fetch, so a concurrent config change cannot
+                        // mislabel which address hit the limit.
+                        val lane = try {
+                            LaneClient.laneStatus()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val address = if (lane?.mode == "warp" && tunnelUpOrFalse()) {
+                            expectedTunnelIpv6OrNull()
+                        } else {
+                            null
+                        }
+                        if (address == null) {
+                            note = "Free-limit prompt was not held (WARP lane or tunnel unavailable)."
+                        } else {
+                            val prompt = try {
+                                GuardEngineActions.latestPrompt(DeviceIdentity.token(this), sessionId)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (prompt != null) {
+                                held = runtime.hold(event, prompt, address, now)
+                                if (!held) note = "Free-limit prompt was not held (invalid session data)."
+                            } else {
+                                note = "Free-limit prompt was not held (attachments, unknown message shape, or unavailable)."
+                            }
+                        }
+                    }
+                }
+                val state = runtime.state()
+                updateStatus {
+                    it.copy(
+                        wallType = event.wall.kind.wire,
+                        decision = decision.action.wire,
+                        reason = decision.reason.take(240),
+                        wallCount = it.wallCount + 1,
+                        lastHeldAtMs = if (held) now else it.lastHeldAtMs,
+                        heldCount = runtime.snapshot(now).held.size,
+                        resumableCount = runtime.resumable(now).size,
+                        hopsSpent = state.freeHopsSpent,
+                        windowResetAtMs = state.windowResetAtMs,
+                        lastError = note ?: it.lastError,
+                    )
+                }
+                refreshNotification()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateStatus { it.copy(lastError = error.message?.take(160) ?: "Guard event handling failed") }
+                refreshNotification()
+            }
+        }
+    }
+
+    @Synchronized
+    private fun refreshNotification() {
+        val s = mutableStatus.value
+        val text = buildString {
+            if (s.wallType != null) {
+                append("Guard: ").append(s.wallType).append(" wall · ").append(s.decision ?: "idle")
+                append(" · held ").append(s.heldCount)
+                if (s.resumableCount > 0) append(" (").append(s.resumableCount).append(" ready)")
+            } else if (!s.lastError.isNullOrBlank()) {
+                append("Guard: ").append(s.lastError.take(90))
+            } else {
+                append(lastHealthText)
+            }
+        }
+        if (text == lastNotificationText) return
+        lastNotificationText = text
+        runCatching { updateNotification(text) }
+    }
+
+    private fun updateStatus(block: (GuardRuntimeStatus) -> GuardRuntimeStatus) {
+        mutableStatus.update(block)
+    }
+
+    private fun startForegroundCompat(notification: Notification) {
+        val type = if (Build.VERSION.SDK_INT >= 34) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+    }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -95,9 +484,17 @@ class GuardService : Service() {
         const val ACTION_STOP = "dev.zhcode.app.action.STOP_GUARD"
         private val mutableRunning = MutableStateFlow(false)
         val running = mutableRunning.asStateFlow()
+        private val mutableStatus = MutableStateFlow(GuardRuntimeStatus())
+        val status = mutableStatus.asStateFlow()
         private const val CHANNEL_ID = "zh_guard"
         private const val NOTIFICATION_ID = 1
         private const val TICK_MS = 3_000L
+        private const val HEALTH_RETRY_MS = 3_000L
+        private const val STABLE_STREAM_MS = 15_000L
+        private const val MAX_BACKOFF_MS = 30_000L
+        private const val RESUME_RETRY_MS = 15_000L
+        private const val RESUME_MAX_BACKOFF_MS = 120_000L
+        private const val RESUME_SUCCESS_COOLDOWN_MS = 10_000L
 
         fun start(context: Context) {
             val intent = Intent(context, GuardService::class.java)
@@ -109,8 +506,7 @@ class GuardService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, GuardService::class.java)
-            context.stopService(intent)
+            context.stopService(Intent(context, GuardService::class.java))
         }
     }
 }

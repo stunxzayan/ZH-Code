@@ -59,6 +59,51 @@ class GuardPolicyTest {
         assertNull(WallParser.classifyResponse(JSON_NUMBER))
     }
 
+    @Test fun providerQuotaBodiesAndBudgetCoverageAreClassified() {
+        val freeBody = WallParser.classifyJson(
+            """{"type":"provider.quota","message":"x","response":{"body":"{\"error\":{\"type\":\"FreeUsageLimitError\"}}"}}""",
+            429,
+        )!!
+        assertEquals(WallKind.FREE, freeBody.kind)
+        assertTrue(freeBody.addressScoped)
+        assertEquals(429, freeBody.status)
+
+        val budgetBody = WallParser.classifyJson(
+            """{"type":"provider.quota","message":"x","response":{"body":"{\"coverage\":\"models\",\"type\":\"BudgetLimitError\"}"}}""",
+        )!!
+        assertEquals(WallKind.BUDGET, budgetBody.kind)
+        assertTrue(budgetBody.perModel)
+        assertFalse(budgetBody.addressScoped)
+
+        val accountBudgetBody = WallParser.classifyJson(
+            """{"type":"provider.quota","message":"x","response":{"body":"{\"type\":\"BudgetLimitError\"}"}}""",
+        )!!
+        assertEquals(WallKind.BUDGET, accountBudgetBody.kind)
+        assertFalse(accountBudgetBody.perModel)
+
+        val goBody = WallParser.classifyJson(
+            """{"type":"provider.quota","message":"x","response":{"body":"{\"error\":{\"type\":\"GoUsageLimitError\"}}"}}""",
+        )!!
+        assertEquals(WallKind.GO, goBody.kind)
+        assertFalse(goBody.addressScoped)
+
+        val bareQuota = WallParser.classifyJson("""{"type":"provider.quota","message":"x"}""")!!
+        assertEquals(WallKind.OTHER, bareQuota.kind)
+        assertFalse(bareQuota.addressScoped)
+
+        // The body signature takes precedence over a contradictory wrapper type.
+        val bodyWins = WallParser.classifyJson(
+            """{"type":"provider.free-limit","message":"x","response":{"body":"{\"type\":\"BudgetLimitError\"}"}}""",
+        )!!
+        assertEquals(WallKind.BUDGET, bodyWins.kind)
+
+        val coverageText = WallParser.classify(
+            """{"coverage":"models","type":"BudgetLimitError"}""",
+        )!!
+        assertEquals(WallKind.BUDGET, coverageText.kind)
+        assertTrue(coverageText.perModel)
+    }
+
     @Test fun retryAfterBecomesAccountWideOnlyWhenLongEnough() {
         val long = WallParser.classifyJson("""{"error":{"message":"Free usage limit reached","retryAfter":3600}}""")
         assertEquals(3_600_000L, long!!.retryAfterMs)

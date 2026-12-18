@@ -49,6 +49,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
     val context = LocalContext.current
     val state by model.state.collectAsStateWithLifecycle()
     val watching by GuardService.running.collectAsStateWithLifecycle()
+    val guard by GuardService.status.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(2) }
     var chatOpened by rememberSaveable { mutableStateOf(false) }
     var exportId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -163,14 +164,32 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                     }
                 }
                 InfoCard("Watchdog") {
-                    Text("${if (watching) "Running" else "Stopped"} · observes engine and lane health")
+                    Text("${if (watching) "Running" else "Stopped"} · engine events ${guard.eventStream}")
                     Button(onClick = {
                         if (watching) GuardService.stop(context) else {
                             if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                             GuardService.start(context)
                         }
                     }) { Text(if (watching) "Stop watchdog" else "Start watchdog") }
-                    Text("Provider limits remain visible in chat. The app never rebuilds a tunnel or resends a prompt just because a quota was reached.", style = MaterialTheme.typography.bodySmall)
+                    if (guard.wallCount > 0) {
+                        Text("Walls ${guard.wallCount} · last ${guard.wallType ?: "none"} → ${guard.decision ?: "idle"}")
+                    }
+                    if (guard.reason.isNotBlank()) {
+                        Text(guard.reason, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("Held prompts ${guard.heldCount} · ready ${guard.resumableCount} · free hops ${guard.hopsSpent}/2")
+                    if (guard.lastProofAtMs > 0L) {
+                        Text("Last route proof ${guard.lastProofSource ?: "verified"}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!guard.lastResumedSession.isNullOrBlank()) {
+                        Text("Last resumed session ${guard.lastResumedSession}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!guard.lastError.isNullOrBlank()) {
+                        Text("Guard note: ${guard.lastError}", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    Text("The guard watches authenticated engine wall events and keeps bounded policy state across restarts. It holds only text-only free-limit prompts and replays one only while the lane is idle and a fresh route proof shows a different tunnel address. Attachments, agents and skills are never replayed automatically.", style = MaterialTheme.typography.bodySmall)
+                    Text("When the policy asks for a hop, register a fresh WARP identity, reconnect and verify egress. Provider limits remain visible in chat.", style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (tab == 2) Panel {

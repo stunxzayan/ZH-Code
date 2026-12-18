@@ -23,6 +23,7 @@ class SecureConfig(
     }
     private val file = AtomicFile(File(context.filesDir, fileName))
     fun exists() = file.baseFile.exists()
+    fun delete() { file.delete() }
     fun loadOrNull(): String? = if (exists()) load() else null
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

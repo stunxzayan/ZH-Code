@@ -72,7 +72,7 @@ class LaneTests(unittest.TestCase):
         cls.home.cleanup()
 
     def tearDown(self):
-        for name in ("paused.flag", "strict_proxy.flag", "egress_mode.json"):
+        for name in ("paused.flag", "strict_proxy.flag", "egress_mode.json", "route-proof.json"):
             (self.control / name).unlink(missing_ok=True)
 
     @classmethod
@@ -98,6 +98,41 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(status["name"], "zh_lane")
         self.assertFalse(status["tunnel_verified"])
         self.assertEqual(status["capacity"], 64)
+
+    def test_status_exposes_only_fresh_bound_proof(self):
+        import time as _time
+        now = int(_time.time())
+        (self.control / "egress_mode.json").write_text('{"mode":"warp"}')
+        proof_path = self.control / "route-proof.json"
+        proof_path.write_text(
+            f'{{"verified":true,"checked_at":{now},"ip":"2606:4700:110::9","source":"fd01:0000::1"}}'
+        )
+        _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+        status = json.loads(body)
+        self.assertTrue(status["tunnel_verified"])
+        self.assertEqual(status["proof_at"], now)
+        self.assertEqual(status["proof_source"], "fd01:0000::1")
+
+        proof_path.write_text(
+            f'{{"verified":true,"checked_at":{now - 300},"ip":"2606:4700:110::9","source":"fd01::1"}}'
+        )
+        _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+        stale = json.loads(body)
+        self.assertFalse(stale["tunnel_verified"])
+        self.assertEqual(stale["proof_at"], 0)
+        self.assertEqual(stale["proof_source"], "")
+
+        proof_path.write_text(
+            f'{{"verified":true,"checked_at":{now},"ip":"2606:4700:110::9","source":"not-ipv6"}}'
+        )
+        _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+        self.assertFalse(json.loads(body)["tunnel_verified"])
+
+        proof_path.write_text(
+            f'{{"verified":true,"checked_at":{now},"ip":"2606:4700:110::9","source":"::::"}}'
+        )
+        _, body = self.request(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+        self.assertFalse(json.loads(body)["tunnel_verified"])
 
     def test_host_progress_only_reads_owned_downloads(self):
         downloads = self.control / "downloads"

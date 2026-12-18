@@ -20,7 +20,7 @@ source only · `[ ]` planned.
   pinned v2.4.1 SHA-256, authenticated `/api/info` version check, no pkill
 - [x] `host/install.sh`, `host/control.sh`, `host/verify.sh`,
   `host/route_proof.py`
-- [x] Host unit tests (13) including bootstrap conflicts, checksum failure,
+- [x] Host unit tests (14) including bootstrap conflicts, checksum failure,
   lock, progress isolation, route proof
 
 ## 2. Android app (compiled and tested in CI)
@@ -66,15 +66,19 @@ source only · `[ ]` planned.
 
 ## 5. Guard engine
 - [x] Wall parser/classifier in Kotlin (`guard/Wall.kt`) including nested
-  JSON objects/lists and account-wide retry detection
-- [~] Foreground watchdog observes engine/lane health
+  JSON objects/lists, body-first provider errors, typed provider limits and
+  account-wide retry detection
+- [x] Foreground watchdog observes engine/lane health and consumes the
+  authenticated engine SSE event stream
 - [x] Port all `zh_guard.py` policy constants/state/time helpers to Kotlin
   (`GuardPolicy.kt`) with JVM tests aligned to the Python spec
-- [ ] Wall ledger: parse engine SSE/JSON errors + status codes, persist queue
+- [x] Wall ledger: parse engine SSE/JSON errors + status codes, dedupe by
+  session/kind, persist encrypted policy state and queue
 - [ ] 10 s guard loop: cooldown, live-turn lease, idle wait, rotate
-- [ ] Free-limit deadline: stated retry clamp 15 s–3 h, else 00:00 UTC
-- [ ] Account-wide detection (retry ≥ 10 min) and ladder pauses
-- [ ] Hold/retry queue: resume the prompt after a proven hop
+- [x] Free-limit deadline: stated retry clamp 15 s–3 h, else 00:00 UTC
+- [x] Account-wide detection (retry ≥ 10 min) and ladder pauses
+- [x] Hold/retry queue: resume one text-only prompt after a proven hop to a
+  newer, different address while idle and inactive; bounded retries
 
 ## 6. Lane policy parity
 - [~] AAAA-only dialing for pinned provider hosts in WARP mode

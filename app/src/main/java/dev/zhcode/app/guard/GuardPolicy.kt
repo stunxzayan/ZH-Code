@@ -41,6 +41,7 @@ data class GuardState(
     var pauseUntilMs: Long = 0L,
     var accountWideUntilMs: Long = 0L,
     var rungsTaken: Int = 0,
+    var windowResetAtMs: Long = 0L,
 )
 
 /** Pure rotation policy. Mirrors guard/zh_guard.py (executable specification). */
@@ -56,7 +57,18 @@ class GuardPolicy(
 
     fun paused(nowMs: Long): Boolean = state.pauseUntilMs > nowMs
 
+    fun windowExpired(nowMs: Long): Boolean =
+        state.windowResetAtMs > 0L && nowMs >= state.windowResetAtMs
+
+    /** Apply a free-window reset when the stored deadline has passed. */
+    fun poll(nowMs: Long): Boolean {
+        if (!windowExpired(nowMs)) return false
+        onNewFreeWindow()
+        return true
+    }
+
     fun onWall(wall: Wall, nowMs: Long): GuardDecision {
+        if (windowExpired(nowMs)) onNewFreeWindow()
         if (paused(nowMs)) {
             return GuardDecision(
                 GuardAction.WAIT,
@@ -66,6 +78,7 @@ class GuardPolicy(
         }
 
         if (wall.kind == WallKind.FREE) {
+            state.windowResetAtMs = freeLimitDeadlineMs(wall, nowMs)
             if (wall.accountWide) {
                 state.accountWideUntilMs = freeLimitDeadlineMs(wall, nowMs)
                 if (state.freeHopsSpent >= FREE_WALL_HOPS_MAX) {
@@ -155,6 +168,7 @@ class GuardPolicy(
         state.freeRebuildsSpent = 0
         state.rungsTaken = 0
         state.accountWideUntilMs = 0L
+        state.windowResetAtMs = 0L
         state.pauseUntilMs = 0L
     }
 

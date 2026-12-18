@@ -61,6 +61,7 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 |---|---|
 | `MainActivity.kt` | Setup, guard, tunnel and session-backup UI; chat tab hosts the workbench |
 | `engine/EngineClient.kt` | Authenticated loopback HTTP and pairing URL creation |
+| `engine/EngineEventStream.kt`, `engine/SseParser.kt` | Bounded loopback SSE stream/parser for real engine events |
 | `engine/EngineWebView.kt` | Loopback-only WebView with HTTP auth for the device token |
 | `engine/SessionTransfer.kt` | Session list, transcript validation, export/import API |
 | `engine/DeviceIdentity.kt` | Per-install 64-hex token in app-private storage |
@@ -70,14 +71,23 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `vpn/WarpClient.kt` | Bounded `POST /reg` and bearer-authenticated `DELETE /reg/{id}` client |
 | `vpn/WarpStore.kt`, `vpn/WarpManager.kt` | Encrypted identity store, pending-delete queue and lifecycle |
 | `termux/TermuxRelay.kt`, `termux/PayloadServer.kt` | Host bundle handoff and commands |
-| `lane/LaneClient.kt` | Loopback-only lane status probe |
-| `guard/Wall.kt`, `guard/GuardPolicy.kt`, `guard/GuardService.kt` | Wall model/parser, pure rotation policy, foreground watchdog |
+| `lane/LaneClient.kt` | Loopback-only lane status probe with canonical proof fields |
+| `guard/Wall.kt`, `guard/GuardPolicy.kt` | Wall/body/typed-error classifier and pure bounded rotation policy |
+| `guard/GuardEventParser.kt`, `guard/GuardRuntime.kt` | Real/legacy engine event extraction, dedupe, policy state, hold wiring |
+| `guard/WallLedger.kt`, `guard/GuardStateStore.kt`, `guard/ResumeQueue.kt` | Encrypted bounded ledger, policy state and held-prompt queue |
+| `guard/PromptHistory.kt`, `guard/RouteProofGate.kt`, `guard/Ipv6Text.kt` | Text-only latest-prompt extraction, proof/idle/address gate, RFC 5952 normalization |
+| `guard/GuardEngineActions.kt`, `guard/GuardService.kt` | Active-session/resume API checks and foreground SSE/status/resume worker |
 
 Automatic WARP registration now builds a validated wg-quick config (IPv6
 `/128`, optional IPv4 `/32`, advertised endpoint/ports, WARP DNS, MTU 1280),
 stores the identity and token encrypted, and queues replaced identities for
-bearer-authenticated deletion with bounded retries. Still planned: identity
-pool, rotation engine and the Kotlin guard loop (see roadmap).
+bearer-authenticated deletion with bounded retries. The foreground guard
+consumes authenticated engine SSE events, dedupes one wall's retry/step/
+execution variants by session and kind, persists encrypted ledger/policy/held
+prompts, and resumes at most one held text-only prompt only after fresh idle
+lane proof for a different tunnel address while the session is inactive.
+Still planned: identity pool, hot swap and wiring policy `HOP` decisions to
+automatic rotation (see roadmap).
 
 ### 2.2 Termux side (`host/`, `lane/`)
 
@@ -116,9 +126,10 @@ Control files under `$HOME/.zh/` (created `0700`/`0600` under `umask 077`):
   and is removed on route changes.
 
 `GET /__zh/status` returns identity, mode, strict/paused state, active and
-total connection counts, byte totals, error count, host stage/progress, and
-`tunnel_verified` (true only while a valid, fresh `route-proof.json` exists in
-WARP mode).
+total connection counts, byte totals, error count, host stage/progress,
+`proof_at`/`proof_source` (only while verified), and `tunnel_verified` (true
+only while a valid, fresh `route-proof.json` has a checked timestamp and an
+IPv6 source in WARP mode).
 
 ## 4. Request flow
 
@@ -142,11 +153,17 @@ WARP mode).
    `verify.sh` probes Cloudflare trace through the lane; `route_proof.py`
    requires the lane's recorded bound IPv6 source to equal the tunnel's IPv6
    address, `warp=on|plus`, and a public IPv6 trace address.
-6. When the provider answers with a usage limit, `WallParser` classifies it
-   (plain text or nested JSON, object or list) and `GuardPolicy` decides
-   hop/wait/pause. The app can register a WARP identity automatically and
-   import its encrypted config; automatic rotation from live engine wall
-   events is still planned.
+6. The foreground guard consumes authenticated engine SSE events and classifies
+   them with `WallParser`/`GuardEventParser` (body-first provider errors, typed
+   provider limits, real 2.4.1 failure events and legacy shapes). `GuardPolicy`
+   decides hop/wait/pause; the deduped wall ledger and policy state are
+   persisted encrypted. Only a text-only latest user prompt from a free-limit
+   wall is held. It is replayed only after the lane is idle and a fresh WARP
+   proof matching the current tunnel IPv6 shows an address different from the
+   held address, the proof is newer than the hold, and the session is absent
+   from `/api/session/active`. The app can register a WARP identity
+   automatically and import its encrypted config; automatically acting on a
+   `HOP` decision through a rotation/hot-swap loop is still planned.
 
 ## 5. Security and correctness choices for ZH Code
 
@@ -162,3 +179,7 @@ WARP mode).
 - `zh_lane` never logs request contents; status exposes counters only.
 - Guard stops rotating on account-wide / non-address walls; the UI states
   plainly when an address hop cannot help.
+- Guard ingestion is loopback-only and bounded; malformed event/prompt/active
+  session documents fail closed, attachments/agents/skills are never replayed,
+  and resume re-checks health, tunnel state, current IPv6 identity and a fresh
+  idle proof immediately before the POST.
