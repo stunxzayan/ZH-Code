@@ -2,6 +2,7 @@
 import contextlib
 import json
 import os
+import random
 from pathlib import Path
 import socket
 import socketserver
@@ -232,6 +233,88 @@ class LaneTests(unittest.TestCase):
         (self.control / "egress_mode.json").write_text('{"mode":"tor"}')
         head, _ = self.request(b"CONNECT 127.0.0.1:80 HTTP/1.1\r\n\r\n")
         self.assertIn(b"503", head)
+
+    def test_fragmented_status_request_parses_across_reads(self):
+        request = b"GET /__zh/status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        with self.open() as sock:
+            for index, byte in enumerate(request):
+                sock.sendall(bytes([byte]))
+                if index % 8 == 7:
+                    time.sleep(0.01)
+            head = headers(sock)
+            body = sock.recv(65536)
+        self.assertIn(b"200 OK", head)
+        self.assertEqual(json.loads(body)["name"], "zh_lane")
+
+    def test_request_parser_fuzz_keeps_lane_alive(self):
+        raw_iters = os.environ.get("ZH_LANE_FUZZ_ITERS", "120")
+        try:
+            iterations = int(raw_iters)
+        except ValueError:
+            self.fail(f"ZH_LANE_FUZZ_ITERS must be an integer, got {raw_iters!r}")
+        self.assertGreaterEqual(iterations, 1)
+        iterations = min(iterations, 5000)
+        rng = random.Random(0x5A48)
+        line_prefixes = [b"CONNECT ", b"GET ", b"POST ", b"HEAD ", b""]
+        safe_targets = [
+            b"/__zh/status",
+            b"127.0.0.1:1",
+            b"bad target",
+            b"[::1]",
+            b"a:0",
+            b"x" * 600,
+        ]
+        versions = [b" HTTP/1.1", b" HTTP/1.0", b" HTTP/9.9", b""]
+        for index in range(iterations):
+            kind = index % 4
+            if kind == 0:
+                body = bytes(rng.randrange(256) for _ in range(rng.randint(0, 300)))
+                raw = body + b"\r\n\r\n"
+            elif kind == 1:
+                first = rng.randrange(256)
+                rest = bytes(rng.randrange(256) for _ in range(rng.randint(0, 80)))
+                raw = bytes([first]) + rest + b"\r\n\r\n"
+            elif kind == 2:
+                line = rng.choice(line_prefixes) + rng.choice(safe_targets) + rng.choice(versions)
+                extra = b" extra" if rng.random() < 0.4 else b""
+                headers_blob = b"".join(
+                    b"X-" + bytes(rng.randrange(33, 127) for _ in range(rng.randint(0, 12))) + b": v\r\n"
+                    for _ in range(rng.randint(0, 4))
+                )
+                raw = line + extra + b"\r\n" + headers_blob + b"\r\n"
+            else:
+                raw = rng.choice([
+                    b"GET /__zh/status HTTP/1.1\r\nHost: x\r\n\r\n",
+                    b"POST /x HTTP/1.1\r\n\r\n",
+                    b"CONNECT 127.0.0.1:1 HTTP/1.1\r\n\r\n",
+                    b"\r\n\r\n",
+                    b"GET\t/__zh/status\tHTTP/1.1\r\n\r\n",
+                    b"CONNECT " + b"a" * 300 + b":443 HTTP/1.1\r\n\r\n",
+                ])
+            with self.open() as sock:
+                sock.settimeout(4)
+                try:
+                    sock.sendall(raw)
+                except OSError:
+                    pass
+                try:
+                    response = headers(sock)
+                except OSError as error:
+                    self.fail(f"iteration {index} raw={raw[:60]!r} failed: {error}")
+                self.assertTrue(
+                    response.startswith(b"HTTP/1.1 "),
+                    f"iteration {index} raw={raw[:60]!r} response={response[:80]!r}",
+                )
+                code = int(response.split(b" ", 2)[1])
+                self.assertIn(code, {200, 400, 405, 431, 502, 503}, raw[:60])
+        with self.open() as sock:
+            sock.sendall(b"GET /__zh/status HTTP/1.1\r\n\r\n")
+            head = headers(sock)
+            body = sock.recv(65536)
+        self.assertIn(b"200 OK", head)
+        status = json.loads(body)
+        self.assertEqual(status["name"], "zh_lane")
+        self.assertTrue(status["ok"])
 
     def test_unsupported_method_and_invalid_version(self):
         head, _ = self.request(b"POST / HTTP/1.1\r\n\r\n")

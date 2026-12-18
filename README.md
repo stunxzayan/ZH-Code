@@ -23,7 +23,7 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`docs/03-guard-policy.md`](docs/03-guard-policy.md) | Wall types, rotation limits, wait ladder | spec |
 | [`docs/04-roadmap.md`](docs/04-roadmap.md) | Build order from 0 to 100 | living |
 | [`docs/05-upgrade-progress.md`](docs/05-upgrade-progress.md) | Upgrade checkpoint against ZappCode with verified evidence | living |
-| [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **13 tests pass** |
+| [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **15 tests pass** + fuzz |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **21 host/release tests pass** |
 | [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop and solid/parked/runway guard card, automatic hop orchestration, one-tap fail-closed repair, bounded handshake keeper recovery, authenticated WebView, session backup, verified update downloader) | **142 JVM tests pass locally; compiled, unit-tested and linted in CI** |
@@ -35,8 +35,9 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 # 1. Build the lane
 make -C lane            # produces lane/zh_lane (C++17, no deps)
 
-# 2. Run the lane tests
-make -C lane test       # status route + real CONNECT tunnel + failure path
+# 2. Run the lane tests (and optional 2000-request parser fuzz)
+make -C lane test      # status route + real CONNECT tunnel + failure path
+make -C lane fuzz      # deterministic malformed-request fuzz against live lane
 
 # 3. Run guard and host tests (including route-proof and bootstrap tests)
 python3 guard/tests/test_guard.py
@@ -107,7 +108,8 @@ waits for a fresh proof; it never spends the policy hop budget.
 
 ## Status
 
-- Verified locally: lane 13 tests, host 21 tests, guard 18 tests, 142 Kotlin
+- Verified locally: lane 15 tests (including deterministic parser fuzzing),
+  host 21 tests, guard 18 tests, 142 Kotlin
   JVM tests (WARP client/config/manager/spare pool/burn book/store codec,
   tunnel handshake health and keeper policy, SSE
   and event parsing, guard policy, guard card projection, ledger/runtime/state store, resume queue,

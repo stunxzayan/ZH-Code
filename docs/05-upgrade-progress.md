@@ -112,6 +112,12 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   resume carries a 30 s live-turn lease so a rotation cannot interrupt the
   just-resumed turn. Manual one-tap repair uses the same lock and waits for
   proof, but does not spend the policy hop budget.
+- **Lane parser fuzz**: `test_request_parser_fuzz_keeps_lane_alive` drives the
+  live lane with deterministic pseudo-random binary blobs, malformed request
+  lines, out-of-range versions/targets and headers, checking every response is
+  a bounded HTTP error/status and the lane remains healthy; a fragmented
+  byte-by-byte status request exercises incremental header parsing. CI runs
+  the normal suite and `make -C lane fuzz` (2000 iterations).
 - **Guard card**: `GuardCardBuilder` projects measured status into one of
   three postures: `solid` (verified route, tunnel up, WARP lane healthy),
   `parked` (guard stopped, active wall pause/cooldown, or unverified route) or
@@ -150,14 +156,19 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   totals (max 32 named hosts plus an `_other` overflow bucket, no payload
   logging); `LaneStatus` validates and exposes at most 40 well-formed host
   entries, and the Android lane card shows the top three by connections.
-- **CI**: `.github/workflows/verify.yml` runs lane, host and guard tests, plus
-  Android unit tests, release lint, and debug/release APK builds.
+- **CI**: `.github/workflows/verify.yml` runs lane tests and the 2000-iteration
+  lane fuzz, host and guard tests, plus Android unit tests, release lint, and
+  debug/release APK builds.
 
 ## Evidence
 
-- `make -C lane test`: 13/13 passing, including `/__zh/status` proof
+- `make -C lane test`: 15/15 passing, including `/__zh/status` proof
   freshness/IPv6 validation, per-host totals without payload logging, the
-  previously failing `test_duplex_and_half_close`, and real CONNECT tests.
+  previously failing `test_duplex_and_half_close`, deterministic
+  malformed/fragmented request fuzzing and real CONNECT tests.
+- `make -C lane fuzz`: 2000 malformed requests against the live lane pass
+  (~28 s); the lane rejects every input with a bounded HTTP status and stays
+  healthy.
 - `python3 -m unittest discover -s host/tests -p 'test_*.py'`: 21/21 passing
   (including IPv6 value-equivalence route proofs and release manifest/tag
   version validation/atomic-write tests).

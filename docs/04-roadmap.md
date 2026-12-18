@@ -130,6 +130,7 @@ source only · `[ ]` planned.
 - [x] No secrets in assets; runtime per-install 64-hex device token
 - [x] Lane request parser bounded by size/time, admission cap 64, half-close
   relay tests
-- [ ] Fuzz the lane request parser continuously
+- [x] Deterministic lane request-parser fuzz (`make -C lane fuzz`, 2000
+  malformed/fragmented requests; 120 in the normal suite) and runs in CI
 - [ ] Battery/Doze tests for the foreground service on a physical device
 - [x] Threat model / isolation notes (`docs/02-architecture.md` §5)
