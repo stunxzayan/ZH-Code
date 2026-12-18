@@ -234,9 +234,8 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   `50367250218` / PR `50367259074` (bounded lane restart watchdog, Android
   JVM 148), and `769d317` push `50368205101` / PR `50368209225` (bounded engine
   host keeper, Android JVM 153). The intervening `7c0e75c` runs were cancelled
-  when superseded by `e0407ca`. The pre-install update re-verification
-  increment is verified locally (154 Kotlin tests) and will appear in the
-  next CI run.
+  when superseded by `e0407ca`, and `8416057` push `50368710863` / PR
+  `50368717952` (pre-install APK re-verification, Android JVM 154).
 - `git diff --check` clean; lane build with `-Wall -Wextra` warning-free.
 
 ## Remaining before a complete ZappCode replacement
