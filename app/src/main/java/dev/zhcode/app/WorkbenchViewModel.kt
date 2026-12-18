@@ -251,12 +251,18 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
         val info = state.value.update ?: error("Check for updates first")
         check(state.value.updateReady) { "Download the update first" }
         val file = pendingUpdateFile ?: error("Download the update again")
-        check(file.isFile && file.length() == info.sizeBytes) {
-            "Downloaded update is missing or changed. Download it again."
-        }
         val cacheRoot = File(app.cacheDir, "updates").canonicalFile
         check(file.canonicalFile.parentFile == cacheRoot) {
             "Update file is outside the private update cache"
+        }
+        try {
+            withContext(Dispatchers.IO) { UpdateClient.verifyDownloaded(info, file) }
+        } catch (failure: Exception) {
+            pendingUpdateFile = null
+            pendingUpdateCode = 0L
+            withContext(Dispatchers.IO) { runCatching { file.delete() } }
+            mutable.update { it.copy(updateReady = false) }
+            throw IllegalStateException("Downloaded update is missing or changed. Download it again.", failure)
         }
         if (!app.packageManager.canRequestPackageInstalls()) {
             val settings = Intent(

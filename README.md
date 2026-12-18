@@ -26,7 +26,7 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **15 tests pass** + fuzz |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **21 host/release tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop and solid/parked/runway guard card, automatic hop orchestration, one-tap fail-closed repair, bounded engine/lane restart and handshake keeper recovery, authenticated WebView, session backup, verified update download/install handoff) | **153 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop and solid/parked/runway guard card, automatic hop orchestration, one-tap fail-closed repair, bounded engine/lane restart and handshake keeper recovery, authenticated WebView, session backup, verified update download/install handoff) | **154 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 | [`release/`](release/) | Tag-to-version mapping and strict `latest.json` manifest generator for signed GitHub Releases | **7 tests pass** |
 
 ## Quickstart (Termux)
@@ -109,14 +109,14 @@ waits for a fresh proof; it never spends the policy hop budget.
 ## Status
 
 - Verified locally: lane 15 tests (including deterministic parser fuzzing),
-  host 21 tests, guard 18 tests, 153 Kotlin
+  host 21 tests, guard 18 tests, 154 Kotlin
   JVM tests (WARP client/config/manager/spare pool/burn book/store codec,
   tunnel handshake health and keeper policy, lane and engine outage keeper
   policies, SSE
   and event parsing, guard policy, guard card projection, ledger/runtime/state store, resume queue,
   proof gate, IPv6 canonicalization, prompt filtering, lane proof fields and
-  per-host totals, rotation orchestration, update manifest/download
-  verification), a live WARP
+  per-host totals, rotation orchestration, update manifest/download and
+  pre-install re-verification), a live WARP
   registration + authenticated deletion probe, and an opt-in smoke run against
   the pinned engine 2.4.1 (auth rejection, browser pairing, session
   export/import).

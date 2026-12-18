@@ -130,10 +130,11 @@ source only · `[ ]` planned.
   generates `latest.json`, and publishes both; requires repository signing
   secrets and a `v*` tag; strict manifest/download verifier done)
 - [x] SHA-256 verification and Android installer flow (bounded downloader
-  refuses size/hash mismatch and untrusted redirects; Setup card checks,
-  downloads to app-private cache, requests unknown-source permission if
-  needed and grants one read URI to the package installer; signature
-  continuity is enforced by Android)
+  refuses size/hash mismatch and untrusted redirects; the cached APK is
+  re-verified for exact size and SHA-256 immediately before handoff; Setup
+  card checks, downloads to app-private cache, requests unknown-source
+  permission if needed and grants one read URI to the package installer;
+  signature continuity is enforced by Android)
 - [x] Engine tarball pinned SHA-256 check in `serve.sh`
 - [x] CI: lane tests, all host tests, guard tests, Android unit tests, lint,
   debug/release APK builds

@@ -97,7 +97,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 153 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 154 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -166,8 +166,11 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   update note, downloads to the app-private `cache/updates/` directory,
   requires Android's unknown-source setting when needed, and grants one
   read-only FileProvider URI to the package installer; Android enforces
-  package/signature continuity. Publishing needs repository signing secrets
-  and a real tag, and the on-device install still needs a physical check.
+  package/signature continuity. The cached APK is re-verified for exact size
+  and SHA-256 immediately before the installer intent; a changed or missing
+  file is deleted and the user must download again. Publishing needs repository
+  signing secrets and a real tag, and the on-device install still needs a
+  physical check.
 - **Lane proof fields**: `zh_lane` validates the proof `checked_at` and IPv6
   `source` (via `inet_pton`) before exposing `proof_at`/`proof_source`; both
   reset when stale/invalid. Kotlin `LaneStatus` parses integral epoch seconds,
@@ -195,7 +198,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 153/153
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 154/154
   passing (`GuardPolicyTest`, `GuardCardTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,
@@ -204,7 +207,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, `WarpPoolTest`,
   `TunnelKeeperTest` with keeper health/policy/backoff/recovery tests,
   `UpdateManifestTest`/`UpdateClientTest` with a loopback redirect/asset
-  server, plus existing engine contract/session tests). Malformed persistence documents
+  server and pre-install re-verification, plus existing engine contract/session tests). Malformed persistence documents
   and attachment fields fail closed; legacy held entries without an address
   are retained but never resumable, and encrypted persistence boundaries are
   tested through in-memory fakes.
@@ -229,9 +232,11 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   `685cbff` push `50365153237` / PR `50365160795` (one-tap repair and verified
   update install handoff, Android JVM 142), and `80f59d0` push
   `50367250218` / PR `50367259074` (bounded lane restart watchdog, Android
-  JVM 148). The intervening `7c0e75c` runs were cancelled when superseded by
-  `e0407ca`. The engine-host-keeper increment is verified locally (153 Kotlin
-  tests) and will appear in the next CI run.
+  JVM 148), and `769d317` push `50368205101` / PR `50368209225` (bounded engine
+  host keeper, Android JVM 153). The intervening `7c0e75c` runs were cancelled
+  when superseded by `e0407ca`. The pre-install update re-verification
+  increment is verified locally (154 Kotlin tests) and will appear in the
+  next CI run.
 - `git diff --check` clean; lane build with `-Wall -Wextra` warning-free.
 
 ## Remaining before a complete ZappCode replacement

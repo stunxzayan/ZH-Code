@@ -96,9 +96,7 @@ object UpdateClient {
                     "Update download size mismatch (expected ${info.sizeBytes}, received $total)",
                 )
             }
-            val actual = digest.digest().joinToString("") { byte ->
-                String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
-            }
+            val actual = hex(digest)
             if (actual != info.sha256) {
                 throw IllegalStateException("Update SHA-256 mismatch")
             }
@@ -117,6 +115,37 @@ object UpdateClient {
             connection?.disconnect()
         }
     }
+
+    /**
+     * Re-verifies an already-downloaded update file against the manifest's
+     * exact size and SHA-256 immediately before handing it to the installer.
+     * The cache file is app-private, but a truncated or replaced file must
+     * still fail closed.
+     */
+    fun verifyDownloaded(info: UpdateInfo, file: File): File {
+        if (!file.isFile) throw IllegalStateException("Update file is missing")
+        if (file.length() != info.sizeBytes) throw IllegalStateException("Update file size mismatch")
+        val digest = MessageDigest.getInstance("SHA-256")
+        var total = 0L
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > info.sizeBytes) throw IllegalStateException("Update file size mismatch")
+                digest.update(buffer, 0, count)
+            }
+        }
+        if (total != info.sizeBytes) throw IllegalStateException("Update file size mismatch")
+        if (hex(digest) != info.sha256) throw IllegalStateException("Update SHA-256 mismatch")
+        return file
+    }
+
+    private fun hex(digest: MessageDigest): String =
+        digest.digest().joinToString("") { byte ->
+            String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
+        }
 
     private fun validateManifestUrl(raw: String) {
         if (raw == MANIFEST_URL) return

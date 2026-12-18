@@ -201,6 +201,34 @@ class UpdateClientTest {
         }
     }
 
+    @Test fun reverifyBeforeInstallRejectsChangedFile() {
+        val dir = Files.createTempDirectory("zh-update-verify").toFile()
+        try {
+            val file = File(dir, "zh-code-3.apk")
+            file.writeBytes(apkBytes)
+            assertEquals(file, UpdateClient.verifyDownloaded(info(), file))
+
+            val tampered = apkBytes.copyOf().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() }
+            file.writeBytes(tampered)
+            val hashError = assertThrows(IllegalStateException::class.java) {
+                UpdateClient.verifyDownloaded(info(), file)
+            }
+            assertTrue(hashError.message!!.contains("SHA-256"))
+
+            file.writeBytes(apkBytes.copyOf(apkBytes.size - 1))
+            val sizeError = assertThrows(IllegalStateException::class.java) {
+                UpdateClient.verifyDownloaded(info(), file)
+            }
+            assertTrue(sizeError.message!!.contains("size mismatch"))
+
+            assertThrows(IllegalStateException::class.java) {
+                UpdateClient.verifyDownloaded(info(), File(dir, "missing.apk"))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun downloadRejectsHttpErrorAndLeavesNoPartialFile() = runBlocking {
         FakeServer { Response(500, "failed".toByteArray()) }.use { server ->
             val dir = Files.createTempDirectory("zh-update-http").toFile()
