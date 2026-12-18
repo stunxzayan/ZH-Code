@@ -26,7 +26,7 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **12 tests pass** |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **14 host tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration, guard policy/event loop, automatic hop orchestration, authenticated WebView, session backup) | **104 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop, automatic hop orchestration, authenticated WebView, session backup) | **116 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 
 ## Quickstart (Termux)
 
@@ -83,9 +83,11 @@ and skills are never silently replayed. Resume POSTs and hops are mutually
 exclusive: a pending hop takes priority, and a successful resume holds a 30 s
 live-turn lease. A policy `HOP` runs only while the
 lane is healthy and idle with no active engine session: the guard disconnects
-the tunnel, invalidates the old proof, registers a fresh WARP identity,
-installs and reconnects its config, requests verification, and counts the hop
-only after a fresh proof for the new address arrives.
+the tunnel, invalidates the old proof, prefers a validated parked WARP spare
+or registers a fresh identity, installs and reconnects its config, requests
+verification, and counts the hop only after a fresh proof for the new address
+arrives. Every active address enters a bounded encrypted burn book (exact
+IPv6 and `/64`, 24 h) so a reused address is rejected.
 
 ## Principles
 
@@ -102,10 +104,11 @@ only after a fresh proof for the new address arrives.
 
 ## Status
 
-- Verified locally: lane 12 tests, host 14 tests, guard 18 tests, 104 Kotlin
-  JVM tests (WARP client/config/manager, SSE/event parsing, guard policy,
-  ledger/runtime/state store, resume queue, proof gate, IPv6 canonicalization,
-  prompt filtering, lane proof fields and rotation orchestration), a live WARP
+- Verified locally: lane 12 tests, host 14 tests, guard 18 tests, 116 Kotlin
+  JVM tests (WARP client/config/manager/spare pool/burn book/store codec, SSE
+  and event parsing, guard policy, ledger/runtime/state store, resume queue,
+  proof gate, IPv6 canonicalization, prompt filtering, lane proof fields and
+  rotation orchestration), a live WARP
   registration + authenticated deletion probe, and an opt-in smoke run against
   the pinned engine 2.4.1 (auth rejection, browser pairing, session
   export/import).
@@ -114,20 +117,27 @@ only after a fresh proof for the new address arrives.
 - Implemented in the app: isolated setup, per-install device token, hardened
   authenticated WebView, encrypted WireGuard config import with Termux-only
   application selector, automatic Cloudflare WARP registration with encrypted
-  identity/token storage and authenticated retirement of replaced identities,
-  Kotlin guard policy/classifier mirroring the executable spec, authenticated
-  engine SSE ingestion with an encrypted deduped ledger/policy/held-prompt
-  queue, proof-gated text-only prompt resume, authenticated lane status with
+  identity/token storage, a bounded encrypted spare pool and 24 h
+  used-address burn book, and authenticated retirement of replaced
+  identities, Kotlin guard policy/classifier mirroring the executable spec,
+  authenticated engine SSE ingestion with an encrypted deduped
+  ledger/policy/held-prompt queue, proof-gated text-only prompt resume,
+  authenticated lane status with
   canonical IPv6 proof fields, session backup UI, and socket-bound tunnel proof.
 - The guard now also acts on `HOP` decisions automatically: only when the
   engine is ready, lane healthy/idle, no active session exists and the WARP
-  tunnel is up, it disconnects, invalidates the old proof, registers a fresh
-  WARP identity, installs/connects the new config, requests verification and
-  waits for a fresh proof for the new address. Failed or timed-out hops are
+  tunnel is up, it disconnects, invalidates the old proof, consumes a parked
+  spare or registers a fresh WARP identity, installs/connects the new config,
+  requests verification and waits for a fresh proof for the new address. Failed or timed-out hops are
   counted against the bounded policy; a reused address never counts as a hop.
-- Still planned: identity pool, keeper loop and hot swap without tearing down
-  the TUN, signed release/update feed, and physical-device end-to-end
-  verification. See the [roadmap](docs/04-roadmap.md).
+- The guard keeps one validated WARP spare parked while the engine is ready,
+  the WARP lane is idle and the tunnel is up with no active session. A hop
+  consumes that spare first and refills later; reserving never touches the
+  tunnel or interrupts a turn. Reused IPv6 addresses or `/64` prefixes from
+  the last 24 h are rejected and retired.
+- Still planned: handshake keeper and hot swap without tearing down the TUN,
+  signed release/update feed, and physical-device end-to-end verification.
+  See the [roadmap](docs/04-roadmap.md).
 
 ## License
 

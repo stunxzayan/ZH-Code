@@ -79,6 +79,7 @@ class GuardService : Service() {
     private var hopRequestedAtMs = 0L
     private var rotating = false
     private var resuming = false
+    private var spareInFlight = false
     private var liveTurnUntilMs = 0L
     private var awaitingHop: AwaitingHop? = null
 
@@ -123,6 +124,7 @@ class GuardService : Service() {
         scope.launch { runResumeWorker() }
         scope.launch { runRotationWorker() }
         scope.launch { runWarpCleanupLoop() }
+        scope.launch { runSpareKeeperLoop() }
         scope.launch { runEventStream() }
         scope.launch { runStatusLoop() }
     }
@@ -508,7 +510,22 @@ class GuardService : Service() {
                 )
             }
             refreshNotification()
-            scope.launch { runCatching { warp.cleanupPending(limit = 2) } }
+            scope.launch {
+                try {
+                    warp.cleanupPending(limit = 2)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Retired identities stay encrypted for the cleanup loop.
+                }
+                try {
+                    maybeReserveSpare()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The keeper loop will retry later.
+                }
+            }
             val pending = synchronized(hopLock) { hopRequestedAtMs != 0L }
             if (pending) rotationSignals.trySend(Unit)
             return
@@ -545,7 +562,6 @@ class GuardService : Service() {
 
     private suspend fun runWarpCleanupLoop() {
         while (scope.isActive) {
-            delay(WARP_CLEANUP_INTERVAL_MS)
             try {
                 warp.cleanupPending(limit = 2)
             } catch (cancelled: CancellationException) {
@@ -553,6 +569,79 @@ class GuardService : Service() {
             } catch (_: Exception) {
                 // Retired identities remain encrypted for a bounded later pass.
             }
+            delay(WARP_CLEANUP_INTERVAL_MS)
+        }
+    }
+
+    private suspend fun runSpareKeeperLoop() {
+        while (scope.isActive) {
+            try {
+                maybeReserveSpare()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Never let a background reserve failure stop the guard.
+            }
+            delay(SPARE_CHECK_MS)
+        }
+    }
+
+    /**
+     * Parks one validated spare identity while the engine is ready, the WARP
+     * lane is idle and connected to the expected tunnel address, and no turn
+     * is active. Reserving never touches the tunnel or interrupts a request.
+     */
+    private suspend fun maybeReserveSpare() {
+        if (warp.status().spares >= SPARE_TARGET) return
+        var claimed = false
+        synchronized(hopLock) {
+            if (!spareInFlight) {
+                spareInFlight = true
+                claimed = true
+            }
+        }
+        if (!claimed) return
+        try {
+            if (warp.status().spares >= SPARE_TARGET) return
+            val token = DeviceIdentity.token(this)
+            if (token.isEmpty()) return
+            val engine = try {
+                EngineClient.health(token)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return
+            }
+            if (engine != EngineHealth.READY) return
+            if (routeBusy(System.currentTimeMillis())) return
+            val lane = readLaneOrNull() ?: return
+            if (!lane.ok || lane.mode != "warp" || lane.paused || lane.busyConnections != 0L) return
+            val expected = expectedTunnelIpv6OrNull() ?: return
+            if (!tunnelUpOrFalse()) return
+            val active = try {
+                GuardEngineActions.activeSessions(token)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return
+            }
+            if (active.isNotEmpty()) return
+            // Re-check the route immediately before registering so a turn or
+            // rotation that just started is never preempted by reserve work.
+            if (routeBusy(System.currentTimeMillis())) return
+            val recheck = readLaneOrNull() ?: return
+            if (!recheck.ok || recheck.mode != "warp" || recheck.paused || recheck.busyConnections != 0L) return
+            if (expectedTunnelIpv6OrNull() != expected || !tunnelUpOrFalse()) return
+            try {
+                warp.reserveSpare()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateStatus { it.copy(lastError = error.message?.take(160) ?: "Could not park a WARP spare.") }
+                refreshNotification()
+            }
+        } finally {
+            synchronized(hopLock) { spareInFlight = false }
         }
     }
 
@@ -758,6 +847,8 @@ class GuardService : Service() {
         private const val ROTATION_RETRY_MS = 5_000L
         private const val PENDING_HOP_MAX_AGE_MS = 300_000L
         private const val WARP_CLEANUP_INTERVAL_MS = 300_000L
+        private const val SPARE_CHECK_MS = 30_000L
+        private const val SPARE_TARGET = 1
         private const val LIVE_TURN_LEASE_MS = 30_000L
 
         fun start(context: Context) {

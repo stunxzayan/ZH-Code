@@ -32,8 +32,8 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 │    ├─ SessionTransfer    validated ≤ 32 MB JSON transcript export/import               │
 │    ├─ LaneClient         reads http://127.0.0.1:41989/__zh/status                     │
 │    ├─ TunnelController   WireGuard-Go backend, encrypted config import, Termux-only    │
-│    ├─ WarpClient/Manager register POST /reg, build config, authenticated delete on swap│
-│    ├─ WarpStore          encrypted WARP identity/token and pending-delete queue         │
+│    ├─ WarpClient/Manager register/spare-pool, build config, authenticated delete │
+│    ├─ WarpStore          encrypted WARP identity/spares/burn book/pending-delete  │
 │    ├─ SecureConfig       JSON config encrypted with Android Keystore                   │
 │    ├─ TermuxRelay        RUN_COMMAND → setup/start/control/verify/verify.sh            │
 │    ├─ PayloadServer      nonce-protected loopback handoff of host bundle (SHA-256)     │
@@ -69,7 +69,8 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `vpn/SecureConfig.kt` | Android Keystore-encrypted storage (tunnel, WARP identity) |
 | `vpn/WarpIdentity.kt` | Strict WARP identity validation and wg-quick config builder |
 | `vpn/WarpClient.kt` | Bounded `POST /reg` and bearer-authenticated `DELETE /reg/{id}` client |
-| `vpn/WarpStore.kt`, `vpn/WarpManager.kt` | Encrypted identity store, pending-delete queue and lifecycle |
+| `vpn/WarpPool.kt`, `vpn/WarpStoreData.kt`, `vpn/WarpStore.kt` | IPv6 `/64` burn book, encrypted store JSON codec, spare-pool data and Keystore store |
+| `vpn/WarpManager.kt` | Identity lifecycle, validated spare consume/reserve, burn checks, cleanup |
 | `termux/TermuxRelay.kt`, `termux/PayloadServer.kt` | Host bundle handoff and commands |
 | `lane/LaneClient.kt` | Loopback-only lane status probe with canonical proof fields |
 | `guard/Wall.kt`, `guard/GuardPolicy.kt` | Wall/body/typed-error classifier and pure bounded rotation policy |
@@ -82,15 +83,19 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 Automatic WARP registration now builds a validated wg-quick config (IPv6
 `/128`, optional IPv4 `/32`, advertised endpoint/ports, WARP DNS, MTU 1280),
 stores the identity and token encrypted, and queues replaced identities for
-bearer-authenticated deletion with bounded retries. The foreground guard
+bearer-authenticated deletion with bounded retries. A spare pool (max two,
+with one parked while the route is healthy and idle) lets a hop consume a
+validated identity immediately; a bounded encrypted burn book remembers used
+addresses and their `/64` for 24 h, so a reused address is rejected rather
+than counted. The foreground guard
 consumes authenticated engine SSE events, dedupes one wall's retry/step/
 execution variants by session and kind, persists encrypted ledger/policy/held
 prompts, resumes at most one held text-only prompt only after fresh idle
 lane proof for a different tunnel address while the session is inactive, and
 executes a policy `HOP` while the lane is idle with no active session by
-registering a fresh WARP identity, reconnecting and waiting for a fresh proof
-of the new address. Still planned: identity pool, handshake keeper and hot
-swap without tearing down the TUN (see roadmap).
+consuming a spare or registering a fresh WARP identity, reconnecting and
+waiting for a fresh proof of the new address. Still planned: handshake keeper
+and hot swap without tearing down the TUN (see roadmap).
 
 ### 2.2 Termux side (`host/`, `lane/`)
 
@@ -171,8 +176,13 @@ IPv6 source in WARP mode).
    and requests verification; the hop is marked successful only when a fresh
    proof for the new address arrives within 45 s. Failure or timeout counts
    against `failedHops` (backoff after 5). A reused IPv6 or failed route probe
-   never counts as a successful hop. Identity pool, keeper and hot swap
-   without a tunnel teardown remain planned.
+   never counts as a successful hop. While the engine is ready, the WARP lane
+   is idle and the tunnel is up with no active session, the guard may park one
+   validated WARP spare; it never touches the tunnel. Used addresses and
+   their `/64` stay in an encrypted 24 h burn book (max 200) and reused
+   addresses are deleted instead of selected. A global `/48` poison is
+   deliberately not used because WARP shares that prefix across clients.
+   Handshake keeper and hot swap without a tunnel teardown remain planned.
 
 ## 5. Security and correctness choices for ZH Code
 

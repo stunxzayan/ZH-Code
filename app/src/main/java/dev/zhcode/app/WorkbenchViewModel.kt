@@ -42,6 +42,8 @@ data class WorkbenchState(
     val warpRegistered: Boolean = false,
     val warpIpv6: String? = null,
     val warpPendingDelete: Int = 0,
+    val warpSpares: Int = 0,
+    val warpBurned: Int = 0,
     val browserUrl: String? = null,
     val sessions: List<SessionSummary> = emptyList(),
     val nextSessionPage: String? = null,
@@ -160,6 +162,8 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
                 warpRegistered = status.registered,
                 warpIpv6 = status.ipv6,
                 warpPendingDelete = status.pendingDelete,
+                warpSpares = status.spares,
+                warpBurned = status.burned,
             )
         }
     }

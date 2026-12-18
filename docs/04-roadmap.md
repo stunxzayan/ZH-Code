@@ -67,9 +67,11 @@ source only · `[ ]` planned.
 - [x] Encrypted identity/token storage (`WarpStore` + `SecureConfig`)
 - [x] Live JVM probe: registration succeeded and the identity was deleted
   with bearer auth (production endpoint)
-- [ ] Pool persistence: proven slots (5), parked spares (10), spend entries,
-  `/64` burn list and `/48` family poisoning with expiry
-- [ ] Edge list (AAAA pool) + edge pins/reroll control file
+- [x] Pool persistence: parked spares (max 2, keeper parks one while healthy
+  idle), exact IPv6 + `/64` burn book (24 h, max 200) and reuse rejection
+- [ ] Proven-slot/spend statistics and edge list (AAAA pool) + pins/reroll
+  control file; `/48` poisoning is deliberately avoided because WARP shares
+  that prefix across clients
 
 ## 5. Guard engine
 - [x] Wall parser/classifier in Kotlin (`guard/Wall.kt`) including nested

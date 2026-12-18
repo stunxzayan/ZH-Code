@@ -51,8 +51,13 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pending-delete queue encrypted via Android Keystore (`SecureConfig` now
   supports separate file/alias). `WarpManager` persists before use, deletes a
   new identity if validation/save fails, and retries deletion of replaced
-  identities with bearer auth (`204`/`404` = gone). The guard tab can
-  register automatically when idle/disconnected and shows saved status.
+  identities with bearer auth (`204`/`404` = gone). `WarpManager` persists
+  before use, deletes a new identity if validation/save fails, and retries
+  deletion of replaced identities. A bounded encrypted spare pool (max 2) and
+  24 h exact-IPv6/`/64` burn book reject reused addresses, and a keeper parks
+  one validated spare only while the engine is ready, the WARP lane is idle
+  and the tunnel is up with no active session. The guard tab can register
+  automatically when idle/disconnected and shows saved, spare and burn status.
 - **Kotlin guard policy**: `GuardPolicy.kt` ports the Python constants,
   state, cooldown/backoff, account-wide/free ladder, per-model budget, free
   window deadline (`window_reset_at_ms`/`poll`) and UTC-midnight helpers;
@@ -79,7 +84,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 104 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 116 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -111,13 +116,13 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 104/104
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 116/116
   passing (`GuardPolicyTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,
   `SseParserTest`, `RotationOrchestratorTest`, `WarpClientTest` with a fake
-  loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, plus existing
-  engine contract/session tests). Malformed persistence documents
+  loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, `WarpPoolTest`,
+  plus existing engine contract/session tests). Malformed persistence documents
   and attachment fields fail closed; legacy held entries without an address
   are retained but never resumable, and encrypted persistence boundaries are
   tested through in-memory fakes.
@@ -136,8 +141,8 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 
 ## Remaining before a complete ZappCode replacement
 
-- Identity pool, `/64` rotation pool, handshake keeper and hot swap without
-  tearing down the TUN; automatic registration/build/cleanup, guard
-  decision/ingestion/resume and policy-HOP rotation now exist.
+- Handshake keeper, live handshake diagnostics and hot swap without tearing
+  down the TUN; automatic registration/build/cleanup, spare pool with burn
+  book, guard decision/ingestion/resume and policy-HOP rotation now exist.
 - Signed release APK and update feed; physical-device end-to-end test with
   Termux and WireGuard-Go (this environment has no Android device/SDK).

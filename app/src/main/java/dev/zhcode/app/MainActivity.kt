@@ -127,6 +127,12 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                         val identityText = buildString {
                             append("WARP identity saved")
                             state.warpIpv6?.let { append(" · $it") }
+                            if (state.warpSpares > 0) {
+                                append(" · ${state.warpSpares} spare${if (state.warpSpares == 1) "" else "s"} ready")
+                            }
+                            if (state.warpBurned > 0) {
+                                append(" · ${state.warpBurned} used addresses remembered")
+                            }
                             if (state.warpPendingDelete > 0) {
                                 append(" · ${state.warpPendingDelete} retired awaiting deletion")
                             }
@@ -134,7 +140,7 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                         Text(identityText)
                     }
                     Button(onClick = model::registerWarp, enabled = !state.busy && !state.tunnel.up) { Text("Register WARP automatically") }
-                    Text("Automatic registration encrypts the keys and token on this device. A replaced identity is deleted when Cloudflare is reachable.", style = MaterialTheme.typography.bodySmall)
+                    Text("Automatic registration encrypts the keys and token on this device. A replaced identity is deleted when Cloudflare is reachable. While the WARP route is healthy and idle, the guard may park one validated spare for a faster hop.", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { configPicker.launch(arrayOf("*/*")) }, enabled = !state.busy && !state.tunnel.up) { Text("Import WireGuard / WARP config") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
