@@ -97,8 +97,14 @@ consuming a spare or registering a fresh WARP identity, reconnecting and
 waiting for a fresh proof of the new address. The route card also evaluates
 the backend's last WireGuard handshake timestamp and tx/rx counters
 (`TunnelKeeper`), marking handshakes fresh, stale or missing since connect;
-this never substitutes for egress proof. Still planned: handshake-driven
-keeper actions and hot swap without tearing down the TUN (see roadmap).
+this never substitutes for egress proof. `TunnelKeeperPolicy` drives a bounded
+same-identity reconnect when the handshake is stale or absent while the
+engine is ready, the WARP lane is idle with no active session and no other
+route transition owns the lock: it invalidates the old proof, reconnects,
+requests verification and backs off exponentially (60 s, 120 s, then 600 s
+max) without registering a new identity or counting a hop. Still planned: hot
+swap without tearing down the TUN (WireGuard-Go's public `setState` tears the
+old tunnel down when the config changes; see roadmap).
 
 ### 2.2 Termux side (`host/`, `lane/`)
 
@@ -185,9 +191,13 @@ IPv6 source in WARP mode).
    their `/64` stay in an encrypted 24 h burn book (max 200) and reused
    addresses are deleted instead of selected. A global `/48` poison is
    deliberately not used because WARP shares that prefix across clients.
-   Handshake health and tx/rx counters are exposed in the route card; stale
-   handshakes do not trigger unsolicited hops. Handshake-driven keeper actions
-   and hot swap without a tunnel teardown remain planned.
+   Handshake health and tx/rx counters are exposed in the route card. A
+   stale/missing handshake triggers at most a bounded same-identity reconnect
+   while engine, lane and active sessions are idle, with proof invalidation
+   and re-verification; it never registers a new identity, never counts as a
+   hop and never interrupts a live turn. Hot swap without a tunnel teardown
+   remains planned (the public GoBackend API tears the tunnel down on a config
+   change).
 
 ## 5. Security and correctness choices for ZH Code
 

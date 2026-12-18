@@ -56,9 +56,12 @@ source only · `[ ]` planned.
   fresh identity → import/connect → verify; counts success only on a fresh
   proof for the new IPv6 within 45 s and reports failures/timeouts to policy
 - [ ] Hot swap: rebuild config without tearing down the TUN; rekey budget
-- [~] Keeper loop: tx/rx counters and handshake freshness diagnostics are
-  wired; handshake-driven keeper actions, stale-handshake repair and proof
-  before rotation counts remain planned
+  (public `GoBackend.setState(UP, newConfig)` tears down the old tunnel first;
+  requires a backend-level safe path)
+- [~] Keeper loop: tx/rx counters, handshake freshness diagnostics and bounded
+  same-identity stale/missing-handshake reconnect with proof invalidation and
+  verify request are wired; handshake events never trigger WARP registration
+  or count a hop, and hot swap remains separate
 
 ## 4. WARP registration + pool
 - [x] X25519 keygen via WireGuard-Go `KeyPair` (in-memory)

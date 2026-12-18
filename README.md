@@ -26,7 +26,7 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **12 tests pass** |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
 | [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **14 host tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop, automatic hop orchestration, authenticated WebView, session backup) | **121 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop, automatic hop orchestration, bounded handshake keeper recovery, authenticated WebView, session backup) | **124 JVM tests pass locally; compiled, unit-tested and linted in CI** |
 
 ## Quickstart (Termux)
 
@@ -104,9 +104,9 @@ IPv6 and `/64`, 24 h) so a reused address is rejected.
 
 ## Status
 
-- Verified locally: lane 12 tests, host 14 tests, guard 18 tests, 121 Kotlin
+- Verified locally: lane 12 tests, host 14 tests, guard 18 tests, 124 Kotlin
   JVM tests (WARP client/config/manager/spare pool/burn book/store codec,
-  tunnel handshake health, SSE
+  tunnel handshake health and keeper policy, SSE
   and event parsing, guard policy, ledger/runtime/state store, resume queue,
   proof gate, IPv6 canonicalization, prompt filtering, lane proof fields and
   rotation orchestration), a live WARP
@@ -139,9 +139,14 @@ IPv6 and `/64`, 24 h) so a reused address is rejected.
 - The route card reports WireGuard handshake age and freshness (`fresh`,
   `stale`, `no handshake since connect`) alongside tx/rx counters; handshake
   freshness is never treated as egress proof on its own.
-- Still planned: handshake-driven keeper actions and hot swap without tearing
-  down the TUN, signed release/update feed, and physical-device end-to-end
-  verification. See the [roadmap](docs/04-roadmap.md).
+- A bounded keeper policy reconnects the same WARP identity when the handshake
+  goes stale/missing while the engine is ready, the WARP lane is idle with no
+  active session and no transition is in flight. It backs off 60 s → 120 s →
+  600 s max, invalidates the old proof and requests verification after
+  reconnect, and never registers a new identity or counts a hop.
+- Still planned: hot swap without tearing down the TUN, signed release/update
+  feed, and physical-device end-to-end verification. See the
+  [roadmap](docs/04-roadmap.md).
 
 ## License
 

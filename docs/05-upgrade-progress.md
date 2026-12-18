@@ -51,9 +51,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pending-delete queue encrypted via Android Keystore (`SecureConfig` now
   supports separate file/alias). `WarpManager` persists before use, deletes a
   new identity if validation/save fails, and retries deletion of replaced
-  identities with bearer auth (`204`/`404` = gone). `WarpManager` persists
-  before use, deletes a new identity if validation/save fails, and retries
-  deletion of replaced identities. A bounded encrypted spare pool (max 2) and
+  identities with bearer auth (`204`/`404` = gone). A bounded encrypted spare pool (max 2) and
   24 h exact-IPv6/`/64` burn book reject reused addresses, and a keeper parks
   one validated spare only while the engine is ready, the WARP lane is idle
   and the tunnel is up with no active session. The guard tab can register
@@ -61,7 +59,18 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   `TunnelController.snapshot()` now reads the peer's last WireGuard handshake
   timestamp and connect time; `TunnelKeeper` classifies the route card state
   as fresh (≤ 135 s), stale, no handshake since connect (≥ 180 s) or
-  handshaking without ever treating it as egress proof.
+  handshaking without ever treating it as egress proof. `TunnelKeeperPolicy`
+  bounded reconnect backs off 60 s → 120 s → 600 s max and retries a failed
+  connect only while its own recovery is pending.
+- **Tunnel keeper recovery**: `GuardService` runs a 15 s keeper worker that
+  reads `tunnel.snapshot()` and only when the engine is ready, the WARP lane
+  is idle/unpaused with no active engine session and no rotation, resume,
+  spare reservation or live-turn lease owns the route, invalidates the old
+  proof, reconnects the same identity and requests verification. It never
+  registers a WARP identity or counts a hop; its decision appears in the
+  guard status/UI. All route claims (`tryRotateOnce`, `maybeResume`,
+  `maybeReserveSpare`, keeper) now check rotation, resume, spare and keeper
+  flags under one lock before touching the tunnel.
 - **Kotlin guard policy**: `GuardPolicy.kt` ports the Python constants,
   state, cooldown/backoff, account-wide/free ladder, per-model budget, free
   window deadline (`window_reset_at_ms`/`poll`) and UTC-midnight helpers;
@@ -88,7 +97,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 121 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 124 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -120,13 +129,14 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 121/121
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 124/124
   passing (`GuardPolicyTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,
   `SseParserTest`, `RotationOrchestratorTest`, `WarpClientTest` with a fake
   loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, `WarpPoolTest`,
-  `TunnelKeeperTest`, plus existing engine contract/session tests). Malformed persistence documents
+  `TunnelKeeperTest` with keeper health/policy/backoff/recovery tests, plus
+  existing engine contract/session tests). Malformed persistence documents
   and attachment fields fail closed; legacy held entries without an address
   are retained but never resumable, and encrypted persistence boundaries are
   tested through in-memory fakes.
@@ -138,15 +148,16 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   pinned engine version, wrong-password rejection, browser pairing page,
   session creation/list/export/import against the real engine, with no model
   calls or provider credentials.
-- GitHub Actions run `50352628161` / PR run `50352638688` (`872ac99`): both
+- GitHub Actions run `50353500376` / PR run `50353512220` (`aecf0e3`): both
   `host` and `android` jobs passed — lane/host/guard tests, Android JVM unit
   tests, release lint, and debug/release APK builds. This increment is
   re-verified on push.
 
 ## Remaining before a complete ZappCode replacement
 
-- Handshake-driven keeper actions, stale-handshake diagnostics in the guard
-  service and hot swap without tearing down the TUN; automatic
+- Handshake-driven keeper recovery now reconnects the same identity with
+  bounded backoff when idle (no new registration, no hop); hot swap without
+  tearing down the TUN remains blocked on a safe backend path. Automatic
   registration/build/cleanup, spare pool with burn book, guard
   decision/ingestion/resume, policy-HOP rotation and route-card handshake
   diagnostics now exist.

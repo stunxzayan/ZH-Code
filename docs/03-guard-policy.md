@@ -123,3 +123,20 @@ All decisions return a human-readable reason so the UI can display it.
   inbox user shape matches the session; permanent `400/404/409` (and other
   non-retryable 4xx) discard the entry, while `401/403/408/425/429` and `5xx`
   retry with bounded backoff.
+
+## 8. Tunnel keeper recovery
+
+- `TunnelKeeper.evaluate` classifies the backend handshake timestamp as
+  `FRESH` (≤ 135 s), `STALE`, `NEVER` (connected ≥ 180 s with no handshake),
+  `HANDSHAKING` or `DOWN`. It is diagnostics only and never substitutes for
+  egress proof.
+- When `STALE` or `NEVER`, the keeper may reconnect the same WARP identity
+  only if the engine is ready, the lane is healthy/WARP/idle/unpaused, there
+  is no active engine session, the tunnel is up and no rotation, resume, spare
+  reservation or live-turn lease owns the route. It first invalidates the old
+  proof, then disconnects, reconnects and requests verification.
+- Backoff is 60 s, 120 s, then 600 s maximum; the attempt count resets only
+  after a fresh handshake is observed. A failed connect stays pending and is
+  retried only while idle/eligible; a normal user disconnect is never
+  auto-connected. Keeper recovery never registers a WARP identity, never
+  touches the burn book or hop budget and never counts a hop.

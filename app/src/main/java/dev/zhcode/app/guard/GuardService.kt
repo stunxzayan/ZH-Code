@@ -18,7 +18,11 @@ import dev.zhcode.app.engine.EngineHealth
 import dev.zhcode.app.lane.LaneClient
 import dev.zhcode.app.lane.LaneStatus
 import dev.zhcode.app.termux.TermuxRelay
+import dev.zhcode.app.vpn.KeeperAction
 import dev.zhcode.app.vpn.TunnelController
+import dev.zhcode.app.vpn.TunnelHandshake
+import dev.zhcode.app.vpn.TunnelKeeper
+import dev.zhcode.app.vpn.TunnelKeeperPolicy
 import dev.zhcode.app.vpn.WarpIdentity
 import dev.zhcode.app.vpn.WarpManager
 import dev.zhcode.app.vpn.WarpProvider
@@ -53,6 +57,7 @@ data class GuardRuntimeStatus(
     val hopsSpent: Int = 0,
     val windowResetAtMs: Long = 0L,
     val hopState: String = "",
+    val keeperState: String = "",
     val lastError: String? = null,
 )
 
@@ -80,8 +85,10 @@ class GuardService : Service() {
     private var rotating = false
     private var resuming = false
     private var spareInFlight = false
+    private var keeperReconnecting = false
     private var liveTurnUntilMs = 0L
     private var awaitingHop: AwaitingHop? = null
+    private val keeperPolicy = TunnelKeeperPolicy()
 
     @Volatile private var latestToken = ""
     @Volatile private var latestLane: LaneStatus? = null
@@ -125,6 +132,7 @@ class GuardService : Service() {
         scope.launch { runRotationWorker() }
         scope.launch { runWarpCleanupLoop() }
         scope.launch { runSpareKeeperLoop() }
+        scope.launch { runTunnelKeeperLoop() }
         scope.launch { runEventStream() }
         scope.launch { runStatusLoop() }
     }
@@ -275,8 +283,8 @@ class GuardService : Service() {
         runtime.markProven(finalLane.proofAt * 1_000L, source)
         val item = runtime.resumable(before).firstOrNull { it.sessionId !in active } ?: return
         val claimed = synchronized(hopLock) {
-            if (rotating || awaitingHop != null || hopRequestedAtMs != 0L || resuming ||
-                System.currentTimeMillis() < liveTurnUntilMs) {
+            if (rotating || awaitingHop != null || hopRequestedAtMs != 0L || resuming || spareInFlight ||
+                keeperReconnecting || System.currentTimeMillis() < liveTurnUntilMs) {
                 false
             } else {
                 resuming = true
@@ -336,7 +344,8 @@ class GuardService : Service() {
 
     /** A rotation, a resume POST or the lease of a just-resumed turn owns the route. */
     private fun routeBusy(nowMs: Long): Boolean = synchronized(hopLock) {
-        rotating || awaitingHop != null || hopRequestedAtMs != 0L || resuming || nowMs < liveTurnUntilMs
+        rotating || awaitingHop != null || hopRequestedAtMs != 0L || resuming || keeperReconnecting ||
+            nowMs < liveTurnUntilMs
     }
 
     private suspend fun readLaneOrNull(): LaneStatus? = try {
@@ -432,8 +441,8 @@ class GuardService : Service() {
         if (!recheck.ok || recheck.mode != "warp" || recheck.paused || recheck.busyConnections != 0L) return false
         if (!tunnelUpOrFalse()) return false
         val requestAt = synchronized(hopLock) {
-            if (rotating || awaitingHop != null || resuming || hopRequestedAtMs == 0L ||
-                System.currentTimeMillis() < liveTurnUntilMs) {
+            if (rotating || awaitingHop != null || resuming || spareInFlight || keeperReconnecting ||
+                hopRequestedAtMs == 0L || System.currentTimeMillis() < liveTurnUntilMs) {
                 return false
             }
             rotating = true
@@ -645,6 +654,156 @@ class GuardService : Service() {
         }
     }
 
+    private suspend fun runTunnelKeeperLoop() {
+        while (scope.isActive) {
+            try {
+                keeperTick()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateStatus {
+                    it.copy(
+                        keeperState = error.message?.take(160) ?: "Tunnel keeper check failed",
+                        lastError = error.message?.take(160) ?: "Tunnel keeper check failed",
+                    )
+                }
+                refreshNotification()
+            }
+            delay(KEEPER_CHECK_MS)
+        }
+    }
+
+    /** True only when the route is healthy, idle, WARP-mode and has no active session. */
+    private suspend fun keeperEligible(token: String, requireTunnelUp: Boolean): Boolean {
+        val engine = try {
+            EngineClient.health(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return false
+        }
+        if (engine != EngineHealth.READY) return false
+        val lane = readLaneOrNull() ?: return false
+        if (!lane.ok || lane.mode != "warp" || lane.paused || lane.busyConnections != 0L) return false
+        if (expectedTunnelIpv6OrNull() == null) return false
+        if (requireTunnelUp && !tunnelUpOrFalse()) return false
+        val active = try {
+            GuardEngineActions.activeSessions(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return false
+        }
+        return active.isEmpty()
+    }
+
+    private suspend fun keeperTick() {
+        val snapshot = try {
+            tunnel.snapshot()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return
+        }
+        val now = System.currentTimeMillis()
+        val health = TunnelKeeper.evaluate(snapshot.up, snapshot.lastHandshakeAtMs, snapshot.connectedAtMs, now)
+        val token = DeviceIdentity.token(this)
+        val eligible = token.isNotEmpty() &&
+            !routeBusy(System.currentTimeMillis()) &&
+            keeperEligible(token, requireTunnelUp = health.state != TunnelHandshake.DOWN)
+        val decision = keeperPolicy.decide(health, eligible, now)
+        if (decision.action != KeeperAction.RECONNECT) {
+            updateStatus { it.copy(keeperState = decision.reason.take(160)) }
+            return
+        }
+        val claimed = synchronized(hopLock) {
+            if (rotating || awaitingHop != null || hopRequestedAtMs != 0L || resuming || spareInFlight ||
+                keeperReconnecting || System.currentTimeMillis() < liveTurnUntilMs) {
+                false
+            } else {
+                keeperReconnecting = true
+                true
+            }
+        }
+        if (!claimed) return
+        var connected = false
+        var interrupted = false
+        var attempted = false
+        var error: String? = null
+        try {
+            // Re-check immediately before touching the tunnel: a session or
+            // route change may have started during the health probes.
+            if (!keeperEligible(token, requireTunnelUp = health.state != TunnelHandshake.DOWN)) {
+                updateStatus { it.copy(keeperState = "Keeper repair deferred: route no longer idle") }
+                return
+            }
+            val expected = expectedTunnelIpv6OrNull()
+            if (expected == null) {
+                error = "Tunnel has no canonical IPv6 address"
+            } else {
+                attempted = true
+                val invalidated = try {
+                    TermuxRelay.control(this, "invalidate-proof")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                if (!invalidated) {
+                    error = "Termux refused to invalidate the route proof"
+                } else {
+                    try {
+                        tunnel.disconnect()
+                        interrupted = true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = failure.message?.take(160) ?: "Could not disconnect the tunnel"
+                    }
+                    if (error == null) {
+                        try {
+                            tunnel.connect()
+                            connected = true
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = failure.message?.take(160) ?: "Could not reconnect the tunnel"
+                        }
+                    }
+                    if (connected) {
+                        val verifyRequested = try {
+                            TermuxRelay.verify(this, expected)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!verifyRequested) {
+                            error = "Tunnel reconnected, but Termux refused the route probe"
+                        }
+                    }
+                }
+            }
+        } finally {
+            synchronized(hopLock) { keeperReconnecting = false }
+            if (attempted) {
+                keeperPolicy.recordAttempt(System.currentTimeMillis(), recoveryFailed = interrupted && !connected)
+                val state = when {
+                    connected && error == null -> "Tunnel reconnected after a stale handshake; waiting for proof"
+                    connected -> error ?: "Tunnel reconnected"
+                    else -> error ?: "Tunnel repair failed"
+                }
+                updateStatus {
+                    it.copy(
+                        keeperState = state.take(160),
+                        lastError = error?.take(160),
+                    )
+                }
+                refreshNotification()
+            }
+        }
+    }
+
     private inner class AndroidRotationIo : RotationIo {
         override suspend fun registerFresh(): WarpIdentity = warp.registerFresh()
         override suspend fun expectedIpv6(): String? = tunnel.expectedIpv6()
@@ -849,6 +1008,7 @@ class GuardService : Service() {
         private const val WARP_CLEANUP_INTERVAL_MS = 300_000L
         private const val SPARE_CHECK_MS = 30_000L
         private const val SPARE_TARGET = 1
+        private const val KEEPER_CHECK_MS = 15_000L
         private const val LIVE_TURN_LEASE_MS = 30_000L
 
         fun start(context: Context) {
