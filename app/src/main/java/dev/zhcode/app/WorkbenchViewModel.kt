@@ -1,9 +1,12 @@
 package dev.zhcode.app
 
 import android.app.Application
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.zhcode.app.engine.DeviceIdentity
@@ -16,10 +19,13 @@ import dev.zhcode.app.lane.LaneClient
 import dev.zhcode.app.lane.LaneStatus
 import dev.zhcode.app.termux.PayloadServer
 import dev.zhcode.app.termux.TermuxRelay
+import dev.zhcode.app.update.UpdateClient
+import dev.zhcode.app.update.UpdateInfo
 import dev.zhcode.app.vpn.TunnelController
 import dev.zhcode.app.vpn.TunnelSnapshot
 import dev.zhcode.app.vpn.WarpConfig
 import dev.zhcode.app.vpn.WarpProvider
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -47,6 +53,9 @@ data class WorkbenchState(
     val browserUrl: String? = null,
     val sessions: List<SessionSummary> = emptyList(),
     val nextSessionPage: String? = null,
+    val update: UpdateInfo? = null,
+    val updateNewer: Boolean = false,
+    val updateReady: Boolean = false,
 )
 
 class WorkbenchViewModel(application: Application) : AndroidViewModel(application) {
@@ -57,6 +66,8 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
     private val mutable = MutableStateFlow(WorkbenchState())
     val state = mutable.asStateFlow()
     private var payload: PayloadServer? = null
+    private var pendingUpdateFile: File? = null
+    private var pendingUpdateCode: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -205,6 +216,64 @@ class WorkbenchViewModel(application: Application) : AndroidViewModel(applicatio
             val active = EngineClient.request(token, "/api/session/active").getJSONObject("data")
             check(active.length() == 0) { "A coding session is running. Let it finish before changing the route." }
         }
+    }
+
+    fun checkUpdates() = action {
+        val check = UpdateClient.check(BuildConfig.VERSION_CODE.toLong())
+        val previous = pendingUpdateFile
+        if (previous != null && (!check.newer || pendingUpdateCode != check.info.versionCode)) {
+            withContext(Dispatchers.IO) { previous.delete() }
+            pendingUpdateFile = null
+            pendingUpdateCode = 0L
+            mutable.update { it.copy(updateReady = false) }
+        }
+        if (check.newer) {
+            mutable.update { it.copy(update = check.info, updateNewer = true) }
+            "Update ${check.info.versionName} is available."
+        } else {
+            mutable.update { it.copy(update = null, updateNewer = false, updateReady = false) }
+            "ZH Code ${BuildConfig.VERSION_NAME} is up to date."
+        }
+    }
+
+    fun downloadUpdate() = action {
+        val info = state.value.update ?: error("Check for updates first")
+        check(state.value.updateNewer) { "No newer update is selected" }
+        val destination = File(app.cacheDir, "updates/zh-code-update.apk")
+        val verified = UpdateClient.download(info, destination)
+        pendingUpdateFile = verified
+        pendingUpdateCode = info.versionCode
+        mutable.update { it.copy(updateReady = true) }
+        "Update ${info.versionName} downloaded and verified. Tap Install update."
+    }
+
+    fun installUpdate() = action {
+        val info = state.value.update ?: error("Check for updates first")
+        check(state.value.updateReady) { "Download the update first" }
+        val file = pendingUpdateFile ?: error("Download the update again")
+        check(file.isFile && file.length() == info.sizeBytes) {
+            "Downloaded update is missing or changed. Download it again."
+        }
+        val cacheRoot = File(app.cacheDir, "updates").canonicalFile
+        check(file.canonicalFile.parentFile == cacheRoot) {
+            "Update file is outside the private update cache"
+        }
+        if (!app.packageManager.canRequestPackageInstalls()) {
+            val settings = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${app.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { app.startActivity(settings) }
+            error("Allow installs from ZH Code in settings, then tap Install update again.")
+        }
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.updates", file)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        check(runCatching { app.startActivity(intent) }.isSuccess) {
+            "No package installer is available on this device."
+        }
+        "Installer opened. Confirm the update; your data stays in place."
     }
 
     fun message(text: String) { mutable.update { it.copy(message = text) } }

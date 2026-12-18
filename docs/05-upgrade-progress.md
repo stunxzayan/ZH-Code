@@ -146,8 +146,12 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   `release/tag_version.py` and `.github/workflows/release.yml` (on a `v*` tag:
   requires signing secrets, builds a release APK with derived version fields,
   verifies it with `apksigner`, generates the manifest and publishes a GitHub
-  Release). Installer UI remains next; publishing needs repository secrets and
-  a real tag.
+  Release). The Setup "About" card checks the pinned feed, shows a bounded
+  update note, downloads to the app-private `cache/updates/` directory,
+  requires Android's unknown-source setting when needed, and grants one
+  read-only FileProvider URI to the package installer; Android enforces
+  package/signature continuity. Publishing needs repository signing secrets
+  and a real tag, and the on-device install still needs a physical check.
 - **Lane proof fields**: `zh_lane` validates the proof `checked_at` and IPv6
   `source` (via `inet_pton`) before exposing `proof_at`/`proof_source`; both
   reset when stale/invalid. Kotlin `LaneStatus` parses integral epoch seconds,
@@ -209,9 +213,10 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   bounded backoff when idle (no new registration, no hop); hot swap without
   tearing down the TUN remains blocked on a safe backend path. Automatic
   registration/build/cleanup, spare pool with burn book, guard
-  decision/ingestion/resume, policy-HOP rotation and route-card handshake
-  diagnostics now exist.
+  decision/ingestion/resume, policy-HOP rotation, route-card handshake
+  diagnostics, guard card, one-tap repair and verified update install handoff
+  now exist.
 - Signed release publication (workflow/verifier ready; needs repository
-  signing secrets and a `v*` tag), update installer UI, and physical-device
-  end-to-end test with Termux and WireGuard-Go (this environment has no
+  signing secrets and a `v*` tag) and physical-device end-to-end test with
+  Termux, WireGuard-Go and the update installer (this environment has no
   Android device/SDK).

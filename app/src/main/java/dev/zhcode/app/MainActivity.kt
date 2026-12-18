@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -287,6 +288,25 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                 InfoCard("About") {
                     Text("ZH Code ${BuildConfig.VERSION_NAME} · OpenCode engine 2.4.1")
                     Text("Open source. Device identity stays in app-private storage. No analytics.")
+                    OutlinedButton(onClick = model::checkUpdates, enabled = !state.busy) { Text("Check for updates") }
+                    state.update?.takeIf { state.updateNewer }?.let { update ->
+                        val sizeMb = (update.sizeBytes + 1_048_575) / 1_048_576
+                        Text("Update ${update.versionName} available · ${sizeMb} MB")
+                        if (update.notes.isNotBlank()) {
+                            Text(
+                                update.notes.take(800),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 10,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (state.updateReady) {
+                            Button(onClick = model::installUpdate, enabled = !state.busy) { Text("Install update") }
+                        } else {
+                            Button(onClick = model::downloadUpdate, enabled = !state.busy) { Text("Download update") }
+                        }
+                        Text("The APK comes only from the pinned GitHub release feed and must match its published SHA-256 before the installer opens.", style = MaterialTheme.typography.bodySmall)
+                    }
                     OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/stunxzayan/ZH-Code"))) }) { Text("Source and updates") }
                 }
             }

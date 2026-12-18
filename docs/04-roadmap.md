@@ -119,8 +119,11 @@ source only · `[ ]` planned.
   workflow builds a signed non-debuggable APK, verifies it with `apksigner`,
   generates `latest.json`, and publishes both; requires repository signing
   secrets and a `v*` tag; strict manifest/download verifier done)
-- [~] SHA-256 verification and Android installer flow (bounded downloader
-  refuses size/hash mismatch and untrusted redirects; installer UI pending)
+- [x] SHA-256 verification and Android installer flow (bounded downloader
+  refuses size/hash mismatch and untrusted redirects; Setup card checks,
+  downloads to app-private cache, requests unknown-source permission if
+  needed and grants one read URI to the package installer; signature
+  continuity is enforced by Android)
 - [x] Engine tarball pinned SHA-256 check in `serve.sh`
 - [x] CI: lane tests, all host tests, guard tests, Android unit tests, lint,
   debug/release APK builds
