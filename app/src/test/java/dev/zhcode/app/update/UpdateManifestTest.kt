@@ -84,9 +84,9 @@ class UpdateManifestTest {
     @Test fun validatesOnlyPinnedReleaseAssetUrls() {
         assertEquals(goodUrl, UpdateManifest.validateApkUrl(goodUrl))
         assertEquals(
-            "https://github.com/stunxzayan/ZH-Code/releases/download/v1.2.3-beta+4/zh-code.apk",
+            "https://github.com/stunxzayan/ZH-Code/releases/download/v1.2.3-beta+4/zh-code-1.2.3-beta+4.apk",
             UpdateManifest.validateApkUrl(
-                "https://github.com/stunxzayan/ZH-Code/releases/download/v1.2.3-beta+4/zh-code.apk",
+                "https://github.com/stunxzayan/ZH-Code/releases/download/v1.2.3-beta+4/zh-code-1.2.3-beta+4.apk",
             ),
         )
         for (bad in listOf(

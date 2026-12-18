@@ -25,8 +25,9 @@ Termux: opencode serve :4097  ──HTTPS_PROXY──▶  zh_lane :41989  ──
 | [`docs/05-upgrade-progress.md`](docs/05-upgrade-progress.md) | Upgrade checkpoint against ZappCode with verified evidence | living |
 | [`lane/`](lane/) | `zh_lane.cpp` — C++17 HTTP CONNECT lane with `/__zh/status`, strict mode, control files, half-close relay | **13 tests pass** |
 | [`guard/`](guard/) | `zh_guard.py` — executable guard policy + unit tests | **18 tests pass** |
-| [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **14 host tests pass** |
-| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop, automatic hop orchestration, bounded handshake keeper recovery, authenticated WebView, session backup) | **133 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`host/`](host/) | `serve.sh`, `up.sh`, `install.sh`, `control.sh`, `verify.sh` — Termux bootstrap and route proof | **21 host/release tests pass** |
+| [`app/`](app/) | Android app (Kotlin, Compose, WireGuard tunnel, WARP registration with spare pool and burn book, guard policy/event loop, automatic hop orchestration, bounded handshake keeper recovery, authenticated WebView, session backup, verified update downloader) | **133 JVM tests pass locally; compiled, unit-tested and linted in CI** |
+| [`release/`](release/) | Tag-to-version mapping and strict `latest.json` manifest generator for signed GitHub Releases | **7 tests pass** |
 
 ## Quickstart (Termux)
 
@@ -104,7 +105,7 @@ IPv6 and `/64`, 24 h) so a reused address is rejected.
 
 ## Status
 
-- Verified locally: lane 13 tests, host 14 tests, guard 18 tests, 133 Kotlin
+- Verified locally: lane 13 tests, host 21 tests, guard 18 tests, 133 Kotlin
   JVM tests (WARP client/config/manager/spare pool/burn book/store codec,
   tunnel handshake health and keeper policy, SSE
   and event parsing, guard policy, ledger/runtime/state store, resume queue,
@@ -145,8 +146,10 @@ IPv6 and `/64`, 24 h) so a reused address is rejected.
   active session and no transition is in flight. It backs off 60 s → 120 s →
   600 s max, invalidates the old proof and requests verification after
   reconnect, and never registers a new identity or counts a hop.
-- Still planned: hot swap without tearing down the TUN, signed release/update
-  feed, and physical-device end-to-end verification. See the
+- Still planned: hot swap without tearing down the TUN, update installer UI,
+  signing-secret-backed release publication, and physical-device end-to-end
+  verification. The release workflow and signed-feed verifier are in place;
+  the workflow needs repository signing secrets and a `v*` tag. See the
   [roadmap](docs/04-roadmap.md).
 
 ## License

@@ -20,8 +20,8 @@ source only · `[ ]` planned.
   pinned v2.4.1 SHA-256, authenticated `/api/info` version check, no pkill
 - [x] `host/install.sh`, `host/control.sh`, `host/verify.sh`,
   `host/route_proof.py`
-- [x] Host unit tests (14) including bootstrap conflicts, checksum failure,
-  lock, progress isolation, route proof
+- [x] Host unit tests (21) including bootstrap conflicts, checksum failure,
+  lock, progress isolation, route proof, release manifest and tag versions
 
 ## 2. Android app (compiled and tested in CI)
 - [x] Gradle 8.11.1 wrapper/Compose project, manifest with Termux relay
@@ -112,8 +112,10 @@ source only · `[ ]` planned.
 - [ ] Shell/terminal tab and projects screen
 
 ## 8. Update & release
-- [~] Signed release APK + changelog JSON feed on GitHub Releases (strict
-  manifest/download verifier implemented; signing workflow pending)
+- [~] Signed release APK + changelog JSON feed on GitHub Releases (tag
+  workflow builds a signed non-debuggable APK, verifies it with `apksigner`,
+  generates `latest.json`, and publishes both; requires repository signing
+  secrets and a `v*` tag; strict manifest/download verifier done)
 - [~] SHA-256 verification and Android installer flow (bounded downloader
   refuses size/hash mismatch and untrusted redirects; installer UI pending)
 - [x] Engine tarball pinned SHA-256 check in `serve.sh`

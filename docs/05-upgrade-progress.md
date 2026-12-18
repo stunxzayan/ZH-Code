@@ -118,7 +118,13 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   `releases/latest/download/latest.json`, follows only GitHub release hosts or
   a loopback test server, bounds redirects/responses and streams the APK to a
   `.part` file, refusing size overflow, size mismatch or SHA-256 mismatch and
-  deleting partial output. Installer UI and signed feed workflow are next.
+  deleting partial output. Add `release/make_manifest.py` (validates tag,
+  version, notes, APK name/size and emits atomic `latest.json`),
+  `release/tag_version.py` and `.github/workflows/release.yml` (on a `v*` tag:
+  requires signing secrets, builds a release APK with derived version fields,
+  verifies it with `apksigner`, generates the manifest and publishes a GitHub
+  Release). Installer UI remains next; publishing needs repository secrets and
+  a real tag.
 - **Lane proof fields**: `zh_lane` validates the proof `checked_at` and IPv6
   `source` (via `inet_pton`) before exposing `proof_at`/`proof_source`; both
   reset when stale/invalid. Kotlin `LaneStatus` parses integral epoch seconds,
@@ -135,8 +141,9 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `make -C lane test`: 13/13 passing, including `/__zh/status` proof
   freshness/IPv6 validation, per-host totals without payload logging, the
   previously failing `test_duplex_and_half_close`, and real CONNECT tests.
-- `python3 -m unittest discover -s host/tests -p 'test_*.py'`: 14/14 passing
-  (including IPv6 value-equivalence route proofs).
+- `python3 -m unittest discover -s host/tests -p 'test_*.py'`: 21/21 passing
+  (including IPv6 value-equivalence route proofs and release manifest/tag
+  version validation/atomic-write tests).
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
@@ -176,5 +183,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   registration/build/cleanup, spare pool with burn book, guard
   decision/ingestion/resume, policy-HOP rotation and route-card handshake
   diagnostics now exist.
-- Signed release APK and update feed; physical-device end-to-end test with
-  Termux and WireGuard-Go (this environment has no Android device/SDK).
+- Signed release publication (workflow/verifier ready; needs repository
+  signing secrets and a `v*` tag), update installer UI, and physical-device
+  end-to-end test with Termux and WireGuard-Go (this environment has no
+  Android device/SDK).

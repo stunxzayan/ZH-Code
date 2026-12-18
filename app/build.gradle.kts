@@ -4,6 +4,31 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val zhVersionCodeRaw = providers.gradleProperty("zhVersionCode").orNull
+val zhVersionCode = if (zhVersionCodeRaw == null) {
+    2
+} else {
+    zhVersionCodeRaw.toIntOrNull()
+        ?: error("zhVersionCode must be an integer, got '$zhVersionCodeRaw'")
+}
+val zhVersionName = providers.gradleProperty("zhVersionName").orNull?.also {
+    require(it.isNotBlank()) { "zhVersionName must not be blank" }
+} ?: "0.2.0"
+require(zhVersionCode in 1..Int.MAX_VALUE) { "zhVersionCode must fit in a positive Android version code" }
+
+val releaseStorePath = System.getenv("ZH_RELEASE_KEYSTORE")?.takeIf { it.isNotBlank() }
+val releaseStorePassword = System.getenv("ZH_RELEASE_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = System.getenv("ZH_RELEASE_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword = System.getenv("ZH_RELEASE_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+if (releaseStorePath != null) {
+    val missing = buildList {
+        if (releaseStorePassword == null) add("ZH_RELEASE_KEYSTORE_PASSWORD")
+        if (releaseKeyAlias == null) add("ZH_RELEASE_KEY_ALIAS")
+        if (releaseKeyPassword == null) add("ZH_RELEASE_KEY_PASSWORD")
+    }
+    require(missing.isEmpty()) { "Missing release signing environment: ${missing.joinToString()}" }
+}
+
 android {
     namespace = "dev.zhcode.app"
     compileSdk = 36
@@ -12,15 +37,28 @@ android {
         applicationId = "dev.zhcode.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = zhVersionCode
+        versionName = zhVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (releaseStorePath != null && releaseStorePassword != null && releaseKeyAlias != null && releaseKeyPassword != null) {
+            create("release") {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
             isDebuggable = false
+            val signing = signingConfigs.findByName("release")
+            if (signing != null) signingConfig = signing
         }
     }
 
