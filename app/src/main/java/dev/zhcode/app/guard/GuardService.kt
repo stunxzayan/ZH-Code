@@ -16,6 +16,8 @@ import dev.zhcode.app.engine.EngineClient
 import dev.zhcode.app.engine.EngineEventStream
 import dev.zhcode.app.engine.EngineHealth
 import dev.zhcode.app.lane.LaneClient
+import dev.zhcode.app.lane.LaneKeeperAction
+import dev.zhcode.app.lane.LaneKeeperPolicy
 import dev.zhcode.app.lane.LaneStatus
 import dev.zhcode.app.termux.TermuxRelay
 import dev.zhcode.app.vpn.KeeperAction
@@ -64,6 +66,7 @@ data class GuardRuntimeStatus(
     val routeVerified: Boolean = false,
     val card: GuardCard = GuardCardBuilder.build(GuardCardInput(), 0L),
     val keeperState: String = "",
+    val laneKeeperState: String = "",
     val lastError: String? = null,
 )
 
@@ -100,6 +103,8 @@ class GuardService : Service() {
     private var liveTurnUntilMs = 0L
     private var awaitingHop: AwaitingHop? = null
     private val keeperPolicy = TunnelKeeperPolicy()
+    private val laneKeeperPolicy = LaneKeeperPolicy()
+    @Volatile private var verifyAfterLaneRestart = false
 
     @Volatile private var latestToken = ""
     @Volatile private var latestLane: LaneStatus? = null
@@ -146,6 +151,7 @@ class GuardService : Service() {
         scope.launch { runWarpCleanupLoop() }
         scope.launch { runSpareKeeperLoop() }
         scope.launch { runTunnelKeeperLoop() }
+        scope.launch { runLaneKeeperLoop() }
         scope.launch { runEventStream() }
         scope.launch { runStatusLoop() }
     }
@@ -837,6 +843,93 @@ class GuardService : Service() {
         }
     }
 
+    private suspend fun runLaneKeeperLoop() {
+        while (scope.isActive) {
+            try {
+                laneKeeperTick()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                setLaneKeeperState(error.message?.take(160) ?: "Lane keeper check failed")
+            }
+            delay(LANE_CHECK_MS)
+        }
+    }
+
+    private fun setLaneKeeperState(text: String) {
+        val clean = text.take(160)
+        if (mutableStatus.value.laneKeeperState == clean) return
+        updateStatus { it.copy(laneKeeperState = clean) }
+        refreshNotification()
+    }
+
+    /**
+     * Observes the lane and asks Termux to run the idempotent launcher only
+     * after a confirmed outage while the engine is ready and no other route
+     * change is in flight. Once the lane answers again, a pending verification
+     * is requested for the current WARP tunnel address. It never kills or
+     * scans processes and never changes the tunnel or WARP identity.
+     */
+    private suspend fun laneKeeperTick() {
+        val token = DeviceIdentity.token(this)
+        val engine = if (token.isEmpty()) {
+            EngineHealth.UNAVAILABLE
+        } else {
+            try {
+                EngineClient.health(token)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                EngineHealth.UNAVAILABLE
+            }
+        }
+        val lane = readLaneOrNull()
+        val healthy = lane?.ok == true
+        val now = System.currentTimeMillis()
+        laneKeeperPolicy.observe(healthy, now)
+        if (healthy && verifyAfterLaneRestart) {
+            verifyAfterLaneRestart = false
+            val expected = if (lane?.mode == "warp") expectedTunnelIpv6OrNull() else null
+            if (expected != null && tunnelUpOrFalse()) {
+                val requested = try {
+                    TermuxRelay.verify(this, expected)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+                setLaneKeeperState(
+                    if (requested) "Lane restarted; route verification requested"
+                    else "Lane restarted, but Termux refused the route probe",
+                )
+            } else {
+                setLaneKeeperState("Lane restarted and healthy")
+            }
+            return
+        }
+        val eligible = synchronized(hopLock) {
+            !rotating && !resuming && !spareInFlight && !keeperReconnecting
+        }
+        val decision = laneKeeperPolicy.decide(healthy, engine == EngineHealth.READY, eligible, now)
+        if (decision.action != LaneKeeperAction.RESTART) {
+            setLaneKeeperState(decision.reason)
+            return
+        }
+        verifyAfterLaneRestart = true
+        val sent = try {
+            TermuxRelay.restartLane(this)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        laneKeeperPolicy.recordAttempt(now)
+        setLaneKeeperState(
+            if (sent) "Lane unavailable; restart requested in Termux"
+            else "Lane unavailable; Termux refused the restart command",
+        )
+    }
+
     private suspend fun runTunnelKeeperLoop() {
         while (scope.isActive) {
             try {
@@ -1161,6 +1254,7 @@ class GuardService : Service() {
                     hopActive = hopActive,
                     hopState = next.hopState,
                     keeperState = next.keeperState,
+                    laneKeeperState = next.laneKeeperState,
                     heldCount = next.heldCount,
                     resumableCount = next.resumableCount,
                     hopsSpent = next.hopsSpent,
@@ -1223,6 +1317,7 @@ class GuardService : Service() {
         private const val SPARE_CHECK_MS = 30_000L
         private const val SPARE_TARGET = 1
         private const val KEEPER_CHECK_MS = 15_000L
+        private const val LANE_CHECK_MS = 10_000L
         private const val LIVE_TURN_LEASE_MS = 30_000L
 
         fun start(context: Context) {

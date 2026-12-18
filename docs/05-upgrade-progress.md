@@ -97,7 +97,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 142 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 148 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -112,6 +112,15 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   resume carries a 30 s live-turn lease so a rotation cannot interrupt the
   just-resumed turn. Manual one-tap repair uses the same lock and waits for
   proof, but does not spend the policy hop budget.
+- **Lane keeper**: `LaneKeeperPolicy` gates the lane watchdog loop: a
+  missing/failed status probe must persist for 10 s while the engine is READY
+  and no rotation/resume/spare/tunnel-keeper mutation is active, then the
+  guard sends one Termux command to invalidate the proof and run idempotent
+  `up.sh`. Backoff is 30 s → 60 s → 120 s max and resets after 30 s of stable
+  health. After a restart answers, the guard requests `verify.sh` for the
+  current WARP tunnel IPv6 when the tunnel is up. No process scan or kill is
+  ever used; the lane keeper's state and recovery prompt appear on the guard
+  card and Watchdog card.
 - **Lane parser fuzz**: `test_request_parser_fuzz_keeps_lane_alive` drives the
   live lane with deterministic pseudo-random binary blobs, malformed request
   lines, out-of-range versions/targets and headers, checking every response is
@@ -179,11 +188,12 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 142/142
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 148/148
   passing (`GuardPolicyTest`, `GuardCardTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,
-  `SseParserTest`, `RotationOrchestratorTest`, `WarpClientTest` with a fake
+  `LaneKeeperTest`, `SseParserTest`, `RotationOrchestratorTest`,
+  `WarpClientTest` with a fake
   loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, `WarpPoolTest`,
   `TunnelKeeperTest` with keeper health/policy/backoff/recovery tests,
   `UpdateManifestTest`/`UpdateClientTest` with a loopback redirect/asset
@@ -205,6 +215,14 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   builds. Earlier increments were also green: `46b35a9` (runs `50355623463` /
   `50355631937`, keeper recovery) and `aecf0e3` (runs `50353500376` /
   `50353512220`, handshake diagnostics).
+- Subsequent green runs: `1b2b0ed` push `50362420255` / PR `50362428571`
+  (signed release workflow and manifest generator), `e2aa333` push
+  `50363559439` / PR `50363569382` (solid/parked/runway guard card), `e0407ca`
+  push `50364540913` / PR `50364547152` (lane parser fuzz in CI), and
+  `685cbff` push `50365153237` / PR `50365160795` (one-tap repair and verified
+  update install handoff, Android JVM 142). The intervening `7c0e75c` runs
+  were cancelled when superseded by `e0407ca`. The lane-keeper increment is
+  verified locally (148 Kotlin tests) and will appear in the next CI run.
 - `git diff --check` clean; lane build with `-Wall -Wextra` warning-free.
 
 ## Remaining before a complete ZappCode replacement
@@ -214,8 +232,8 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   tearing down the TUN remains blocked on a safe backend path. Automatic
   registration/build/cleanup, spare pool with burn book, guard
   decision/ingestion/resume, policy-HOP rotation, route-card handshake
-  diagnostics, guard card, one-tap repair and verified update install handoff
-  now exist.
+  diagnostics, guard card, one-tap repair, bounded lane restart watchdog and
+  verified update install handoff now exist.
 - Signed release publication (workflow/verifier ready; needs repository
   signing secrets and a `v*` tag) and physical-device end-to-end test with
   Termux, WireGuard-Go and the update installer (this environment has no

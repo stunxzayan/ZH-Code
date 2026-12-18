@@ -19,6 +19,7 @@ class GuardCardTest {
         hopActive: Boolean = false,
         hopState: String = "",
         keeperState: String = "",
+        laneKeeperState: String = "",
         heldCount: Int = 0,
         resumableCount: Int = 0,
         hopsSpent: Int = 0,
@@ -35,6 +36,7 @@ class GuardCardTest {
         hopActive = hopActive,
         hopState = hopState,
         keeperState = keeperState,
+        laneKeeperState = laneKeeperState,
         heldCount = heldCount,
         resumableCount = resumableCount,
         hopsSpent = hopsSpent,
@@ -167,6 +169,31 @@ class GuardCardTest {
         assertEquals(GuardPosture.PARKED, unverified.posture)
         assertTrue(unverified.nextAction.contains("Request egress verification"))
         assertTrue(unverified.nextAction.contains("handshake alone is not proof"))
+    }
+
+    @Test fun laneRestartIsExplainedOnParkedCard() {
+        val restarting = GuardCardBuilder.build(
+            input(
+                laneHealthy = false,
+                routeVerified = false,
+                laneKeeperState = "Lane unavailable; restarting the Termux lane",
+            ),
+            now,
+        )
+        assertEquals(GuardPosture.PARKED, restarting.posture)
+        assertEquals("Lane unavailable; restarting the Termux lane", restarting.reason)
+        assertTrue(restarting.nextAction.contains("Termux lane restart"))
+
+        val waiting = GuardCardBuilder.build(
+            input(
+                laneHealthy = false,
+                routeVerified = false,
+                laneKeeperState = "Lane unavailable; confirming outage",
+            ),
+            now,
+        )
+        assertTrue(waiting.reason.contains("confirming outage"))
+        assertTrue(waiting.nextAction.contains("Lane card"))
     }
 
     @Test fun wallLabelsAreBoundedAndReadable() {

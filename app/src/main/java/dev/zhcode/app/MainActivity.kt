@@ -222,6 +222,9 @@ private fun Workbench(model: WorkbenchViewModel = viewModel()) {
                     if (guard.keeperState.isNotBlank()) {
                         Text("Tunnel keeper: ${guard.keeperState}", style = MaterialTheme.typography.bodySmall)
                     }
+                    if (guard.laneKeeperState.isNotBlank()) {
+                        Text("Lane keeper: ${guard.laneKeeperState}", style = MaterialTheme.typography.bodySmall)
+                    }
                     Text("Held prompts ${guard.heldCount} · ready ${guard.resumableCount} · free hops ${guard.hopsSpent}/2")
                     if (guard.lastProofAtMs > 0L) {
                         Text("Last route proof ${guard.lastProofSource ?: "verified"}", style = MaterialTheme.typography.bodySmall)

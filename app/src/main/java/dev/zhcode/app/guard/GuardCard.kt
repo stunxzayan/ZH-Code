@@ -27,6 +27,7 @@ data class GuardCardInput(
     val hopActive: Boolean = false,
     val hopState: String = "",
     val keeperState: String = "",
+    val laneKeeperState: String = "",
     val heldCount: Int = 0,
     val resumableCount: Int = 0,
     val hopsSpent: Int = 0,
@@ -120,13 +121,20 @@ object GuardCardBuilder {
 
         val reason = when {
             input.wallType != null && input.reason.isNotBlank() -> input.reason
+            !input.laneHealthy && input.laneKeeperState.isNotBlank() -> input.laneKeeperState
             input.keeperState.isNotBlank() -> input.keeperState
             input.lastError?.isNotBlank() == true -> input.lastError
             else -> "Route is not verified."
         }
         val next = when {
             !input.tunnelUp -> "Connect the WARP tunnel."
-            !input.laneHealthy -> "Start the lane in WARP mode and check for errors."
+            !input.laneHealthy -> when {
+                input.laneKeeperState.contains("restart", ignoreCase = true) ->
+                    "Wait for the Termux lane restart, then verify the route."
+                input.laneKeeperState.isNotBlank() ->
+                    "Check the Lane card; the guard is watching the Termux lane."
+                else -> "Start the lane in WARP mode and check for errors."
+            }
             !input.routeVerified -> "Request egress verification; a handshake alone is not proof."
             else -> "Check the guard diagnostics."
         }

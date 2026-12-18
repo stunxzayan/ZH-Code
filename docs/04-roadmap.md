@@ -90,13 +90,19 @@ source only · `[ ]` planned.
   session/kind, persist encrypted policy state and queue
 - [x] Guard loop: 3 s status ticks with cooldown, live-turn lease, resume POST
   isolation, idle/active-session wait, automatic hop worker and proof timeout
+- [x] Bounded lane watchdog: confirms a lane outage while engine is ready and
+  no route mutation is in flight, invalidates proof, asks Termux to run
+  idempotent `up.sh`, backs off 30 s → 120 s and re-verifies the tunnel route
+  once the lane answers (never scans or kills processes)
 - [x] Free-limit deadline: stated retry clamp 15 s–3 h, else 00:00 UTC
 - [x] Account-wide detection (retry ≥ 10 min) and ladder pauses
 - [x] Hold/retry queue: resume one text-only prompt after a proven hop to a
   newer, different address while idle and inactive; bounded retries
 
 ## 6. Lane policy parity
-- [~] AAAA-only dialing for pinned provider hosts in WARP mode
+- [x] AAAA-only dialing for pinned provider hosts in WARP mode (connects
+  AF_INET6 bound to the `tun*` IPv6 source and fails closed when no tunnel
+  address exists)
 - [x] Strict fail-closed flag for pinned hosts when mode is not WARP
 - [~] Mode switching: `warp` / `direct` (Tor/custom SOCKS5 planned)
 - [x] Control files written by the app via Termux, read by the lane

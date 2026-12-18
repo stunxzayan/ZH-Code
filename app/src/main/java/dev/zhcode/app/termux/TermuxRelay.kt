@@ -47,4 +47,12 @@ object TermuxRelay {
         require(ipv6.matches(Regex("[a-fA-F0-9:]{2,45}")))
         return relay(context, "sh \$HOME/.zh/verify.sh '$ipv6'")
     }
+
+    /**
+     * Invalidates the old route proof and asks the idempotent host launcher to
+     * bring the lane back. `up.sh` takes `lane.lock`, verifies `/__zh/status`
+     * identity and never scans for or kills another process.
+     */
+    fun restartLane(context: Context): Boolean =
+        relay(context, "sh \$HOME/.zh/control.sh invalidate-proof; sh \$HOME/.zh/up.sh")
 }

@@ -142,3 +142,22 @@ All decisions return a human-readable reason so the UI can display it.
   retried only while idle/eligible; a normal user disconnect is never
   auto-connected. Keeper recovery never registers a WARP identity, never
   touches the burn book or hop budget and never counts a hop.
+
+## 9. Lane keeper recovery
+
+- `LaneKeeperPolicy` observes the authenticated `/__zh/status` probe every
+  10 s. A failed or missing status document must persist for a 10 s
+  confirmation window before a restart is requested; one healthy probe resets
+  the outage window.
+- Restart requires the engine to be `READY` and no active route mutation
+  (rotation, resume POST, spare reserve or tunnel repair). It sends one
+  bounded Termux command: invalidate the route proof, then run `up.sh`.
+  `up.sh` takes `lane.lock`, checks `/__zh/status` identity and launches the
+  binary only if none is answering. It never scans for or kills processes.
+- Attempts back off 30 s, 60 s, then 120 s maximum; attempts and backoff
+  reset only after 30 s of stable healthy lane probes. A healthy lane that is
+  paused or in direct mode is never restarted.
+- After a requested restart answers, the guard clears the pending flag and,
+  only if the lane is in WARP mode and the tunnel is up with a valid expected
+  IPv6, asks Termux to run `verify.sh` for that address. Until that fresh
+  proof arrives the route remains unverified and parked on the guard card.

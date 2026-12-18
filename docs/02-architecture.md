@@ -71,14 +71,14 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `vpn/WarpClient.kt` | Bounded `POST /reg` and bearer-authenticated `DELETE /reg/{id}` client |
 | `vpn/WarpPool.kt`, `vpn/WarpStoreData.kt`, `vpn/WarpStore.kt` | IPv6 `/64` burn book, encrypted store JSON codec, spare-pool data and Keystore store |
 | `vpn/WarpManager.kt` | Identity lifecycle, validated spare consume/reserve, burn checks, cleanup |
-| `termux/TermuxRelay.kt`, `termux/PayloadServer.kt` | Host bundle handoff and commands |
-| `lane/LaneClient.kt` | Loopback-only lane status probe with canonical proof fields |
+| `termux/TermuxRelay.kt`, `termux/PayloadServer.kt` | Host bundle handoff and commands (setup, start, control, verify, lane restart) |
+| `lane/LaneClient.kt`, `lane/LaneKeeper.kt` | Loopback-only lane status probe with canonical proof fields; bounded outage-confirmation and exponential-backoff policy for restarting the Termux lane |
 | `guard/GuardPolicy.kt`, `guard/GuardCard.kt` | Pure bounded rotation policy and solid/parked/runway guard card projection (wall type, reason, next action) |
 | `guard/GuardEventParser.kt`, `guard/GuardRuntime.kt` | Real/legacy engine event extraction, dedupe, policy state, hold wiring |
 | `guard/WallLedger.kt`, `guard/GuardStateStore.kt`, `guard/ResumeQueue.kt` | Encrypted bounded ledger, policy state and held-prompt queue |
 | `guard/PromptHistory.kt`, `guard/RouteProofGate.kt`, `guard/Ipv6Text.kt` | Text-only latest-prompt extraction, proof/idle/address gate, RFC 5952 normalization |
 | `guard/RotationOrchestrator.kt` | Fail-closed automatic hop (disconnect, fresh WARP identity, reconnect, verify) and proof-timeout gate |
-| `guard/GuardEngineActions.kt`, `guard/GuardService.kt` | Active-session/resume API checks, foreground SSE/status/resume, automatic-hop and one-tap repair workers |
+| `guard/GuardEngineActions.kt`, `guard/GuardService.kt` | Active-session/resume API checks, foreground SSE/status/resume, automatic-hop and one-tap repair workers, tunnel keeper and lane restart watchdog |
 | `update/UpdateManifest.kt`, `update/UpdateClient.kt` | Strict release manifest validation, pinned GitHub fetch and bounded SHA-256-verified APK download |
 | `WorkbenchViewModel.kt` | Setup/guard/tunnel actions, update check/download/install handoff to the Android package installer via private FileProvider cache |
 
@@ -104,7 +104,14 @@ same-identity reconnect when the handshake is stale or absent while the
 engine is ready, the WARP lane is idle with no active session and no other
 route transition owns the lock: it invalidates the old proof, reconnects,
 requests verification and backs off exponentially (60 s, 120 s, then 600 s
-max) without registering a new identity or counting a hop. Still planned: hot
+max) without registering a new identity or counting a hop. A separate lane
+watchdog confirms a lane outage while the engine is ready and no route
+mutation is in flight, then asks Termux to run idempotent `up.sh` (which
+takes `lane.lock` and checks `/__zh/status` identity) after invalidating the
+old proof, with exponential backoff (30 s, 60 s, 120 s max) that resets after
+30 s of stable health. Once the restarted lane answers, the guard requests
+route verification for the current WARP tunnel address if the tunnel is up.
+Still planned: hot
 swap without tearing down the TUN (WireGuard-Go's public `setState` tears the
 old tunnel down when the config changes; see roadmap).
 
