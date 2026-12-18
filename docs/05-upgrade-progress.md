@@ -97,7 +97,7 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   address. `PromptHistory` allows only plain text with empty
   `files`/`agents`/`skills`; `GuardEngineActions` validates active sessions
   and admitted inbox responses, drops `400/404/409`/non-retryable 4xx and
-  retries transient failures with bounded backoff. 148 Kotlin JVM tests pass
+  retries transient failures with bounded backoff. 153 Kotlin JVM tests pass
   locally.
 - **Automatic hop orchestration**: `RotationOrchestrator` executes a policy
   `HOP` only after `GuardService` verifies engine ready, WARP lane healthy and
@@ -112,6 +112,13 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   resume carries a 30 s live-turn lease so a rotation cannot interrupt the
   just-resumed turn. Manual one-tap repair uses the same lock and waits for
   proof, but does not spend the policy hop budget.
+- **Engine host keeper**: `EngineKeeperPolicy` observes authenticated
+  `/api/info` every 15 s. Only a confirmed `UNAVAILABLE` engine (15 s window)
+  asks Termux to run `serve.sh` with the per-install token; token rejection
+  and an unexpected server on the port never trigger auto-restart. Backoff is
+  30 s → 60 s → 120 s → 240 s → 300 s max, reset after 30 s of stable READY.
+  The keeper never touches the tunnel/route/WARP state or scans/kills
+  processes; its state appears in the Watchdog card.
 - **Lane keeper**: `LaneKeeperPolicy` gates the lane watchdog loop: a
   missing/failed status probe must persist for 10 s while the engine is READY
   and no rotation/resume/spare/tunnel-keeper mutation is active, then the
@@ -188,11 +195,11 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
 - `python3 guard/tests/test_guard.py`: 18/18 passing (including body-first
   provider quota/budget wrappers, nested-list retry-after and ChatGPT
   classification).
-- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 148/148
+- Kotlin JVM tests compiled with kotlinc 2.0.21 and run under JUnit 4: 153/153
   passing (`GuardPolicyTest`, `GuardCardTest`, `GuardEventParserTest`, `GuardEngineActionsTest`,
   `GuardRuntimeTest`, `GuardStateStoreTest`, `ResumeQueueTest`, `WallLedgerTest`,
   `RouteProofGateTest`, `PromptHistoryTest`, `Ipv6TextTest`, `LaneStatusTest`,
-  `LaneKeeperTest`, `SseParserTest`, `RotationOrchestratorTest`,
+  `LaneKeeperTest`, `EngineKeeperTest`, `SseParserTest`, `RotationOrchestratorTest`,
   `WarpClientTest` with a fake
   loopback HTTP server, `WarpConfigTest`, `WarpManagerTest`, `WarpPoolTest`,
   `TunnelKeeperTest` with keeper health/policy/backoff/recovery tests,
@@ -220,9 +227,11 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   `50363559439` / PR `50363569382` (solid/parked/runway guard card), `e0407ca`
   push `50364540913` / PR `50364547152` (lane parser fuzz in CI), and
   `685cbff` push `50365153237` / PR `50365160795` (one-tap repair and verified
-  update install handoff, Android JVM 142). The intervening `7c0e75c` runs
-  were cancelled when superseded by `e0407ca`. The lane-keeper increment is
-  verified locally (148 Kotlin tests) and will appear in the next CI run.
+  update install handoff, Android JVM 142), and `80f59d0` push
+  `50367250218` / PR `50367259074` (bounded lane restart watchdog, Android
+  JVM 148). The intervening `7c0e75c` runs were cancelled when superseded by
+  `e0407ca`. The engine-host-keeper increment is verified locally (153 Kotlin
+  tests) and will appear in the next CI run.
 - `git diff --check` clean; lane build with `-Wall -Wextra` warning-free.
 
 ## Remaining before a complete ZappCode replacement
@@ -232,8 +241,8 @@ control files, bounded lane parsing/concurrency, and no blind process killing.
   tearing down the TUN remains blocked on a safe backend path. Automatic
   registration/build/cleanup, spare pool with burn book, guard
   decision/ingestion/resume, policy-HOP rotation, route-card handshake
-  diagnostics, guard card, one-tap repair, bounded lane restart watchdog and
-  verified update install handoff now exist.
+  diagnostics, guard card, one-tap repair, bounded engine host and lane
+  restart watchdogs and verified update install handoff now exist.
 - Signed release publication (workflow/verifier ready; needs repository
   signing secrets and a `v*` tag) and physical-device end-to-end test with
   Termux, WireGuard-Go and the update installer (this environment has no

@@ -15,6 +15,8 @@ import dev.zhcode.app.engine.DeviceIdentity
 import dev.zhcode.app.engine.EngineClient
 import dev.zhcode.app.engine.EngineEventStream
 import dev.zhcode.app.engine.EngineHealth
+import dev.zhcode.app.engine.EngineKeeperAction
+import dev.zhcode.app.engine.EngineKeeperPolicy
 import dev.zhcode.app.lane.LaneClient
 import dev.zhcode.app.lane.LaneKeeperAction
 import dev.zhcode.app.lane.LaneKeeperPolicy
@@ -67,6 +69,7 @@ data class GuardRuntimeStatus(
     val card: GuardCard = GuardCardBuilder.build(GuardCardInput(), 0L),
     val keeperState: String = "",
     val laneKeeperState: String = "",
+    val engineKeeperState: String = "",
     val lastError: String? = null,
 )
 
@@ -104,6 +107,7 @@ class GuardService : Service() {
     private var awaitingHop: AwaitingHop? = null
     private val keeperPolicy = TunnelKeeperPolicy()
     private val laneKeeperPolicy = LaneKeeperPolicy()
+    private val engineKeeperPolicy = EngineKeeperPolicy()
     @Volatile private var verifyAfterLaneRestart = false
 
     @Volatile private var latestToken = ""
@@ -152,6 +156,7 @@ class GuardService : Service() {
         scope.launch { runSpareKeeperLoop() }
         scope.launch { runTunnelKeeperLoop() }
         scope.launch { runLaneKeeperLoop() }
+        scope.launch { runEngineKeeperLoop() }
         scope.launch { runEventStream() }
         scope.launch { runStatusLoop() }
     }
@@ -930,6 +935,67 @@ class GuardService : Service() {
         )
     }
 
+    /**
+     * Observes the authenticated engine health. Only a confirmed unreachable
+     * engine asks Termux to run the idempotent `serve.sh` with the per-install
+     * token; token rejection and an unexpected server on the port are never
+     * auto-restarted because `serve.sh` fails closed on those conflicts. It
+     * never kills another process or touches the route/tunnel/WARP state.
+     */
+    private suspend fun engineKeeperTick() {
+        val token = DeviceIdentity.token(this)
+        if (token.isEmpty()) {
+            setEngineKeeperState("Device token unavailable")
+            return
+        }
+        val health = try {
+            EngineClient.health(token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            EngineHealth.UNAVAILABLE
+        }
+        val now = System.currentTimeMillis()
+        engineKeeperPolicy.observe(health, now)
+        val decision = engineKeeperPolicy.decide(health, now)
+        if (decision.action != EngineKeeperAction.START_HOST) {
+            setEngineKeeperState(decision.reason)
+            return
+        }
+        val sent = try {
+            TermuxRelay.startHost(this, token)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        engineKeeperPolicy.recordAttempt(now)
+        setEngineKeeperState(
+            if (sent) "Engine unavailable; start requested in Termux"
+            else "Engine unavailable; Termux refused the start command",
+        )
+    }
+
+    private suspend fun runEngineKeeperLoop() {
+        while (scope.isActive) {
+            try {
+                engineKeeperTick()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                setEngineKeeperState(error.message?.take(160) ?: "Engine keeper check failed")
+            }
+            delay(ENGINE_CHECK_MS)
+        }
+    }
+
+    private fun setEngineKeeperState(text: String) {
+        val clean = text.take(160)
+        if (mutableStatus.value.engineKeeperState == clean) return
+        updateStatus { it.copy(engineKeeperState = clean) }
+        refreshNotification()
+    }
+
     private suspend fun runTunnelKeeperLoop() {
         while (scope.isActive) {
             try {
@@ -1318,6 +1384,7 @@ class GuardService : Service() {
         private const val SPARE_TARGET = 1
         private const val KEEPER_CHECK_MS = 15_000L
         private const val LANE_CHECK_MS = 10_000L
+        private const val ENGINE_CHECK_MS = 15_000L
         private const val LIVE_TURN_LEASE_MS = 30_000L
 
         fun start(context: Context) {

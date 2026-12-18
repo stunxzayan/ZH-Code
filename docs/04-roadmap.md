@@ -94,6 +94,10 @@ source only · `[ ]` planned.
   no route mutation is in flight, invalidates proof, asks Termux to run
   idempotent `up.sh`, backs off 30 s → 120 s and re-verifies the tunnel route
   once the lane answers (never scans or kills processes)
+- [x] Bounded engine host watchdog: confirms an unreachable engine for 15 s,
+  asks Termux to run idempotent `serve.sh` with the device token, backs off up
+  to 300 s, and never auto-restarts on token rejection or an unexpected
+  server on the port (no process scans or kills)
 - [x] Free-limit deadline: stated retry clamp 15 s–3 h, else 00:00 UTC
 - [x] Account-wide detection (retry ≥ 10 min) and ladder pauses
 - [x] Hold/retry queue: resume one text-only prompt after a proven hop to a

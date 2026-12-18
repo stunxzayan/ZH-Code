@@ -60,7 +60,7 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | File | Role |
 |---|---|
 | `MainActivity.kt` | Setup, guard, tunnel and session-backup UI; chat tab hosts the workbench |
-| `engine/EngineClient.kt` | Authenticated loopback HTTP and pairing URL creation |
+| `engine/EngineClient.kt`, `engine/EngineKeeper.kt` | Authenticated loopback HTTP and pairing URL creation; bounded outage-confirmation/backoff policy for restarting the Termux host via idempotent `serve.sh` |
 | `engine/EngineEventStream.kt`, `engine/SseParser.kt` | Bounded loopback SSE stream/parser for real engine events |
 | `engine/EngineWebView.kt` | Loopback-only WebView with HTTP auth for the device token |
 | `engine/SessionTransfer.kt` | Session list, transcript validation, export/import API |
@@ -78,7 +78,7 @@ and protocol shapes were studied (see `01-zappcode-teardown.md`).
 | `guard/WallLedger.kt`, `guard/GuardStateStore.kt`, `guard/ResumeQueue.kt` | Encrypted bounded ledger, policy state and held-prompt queue |
 | `guard/PromptHistory.kt`, `guard/RouteProofGate.kt`, `guard/Ipv6Text.kt` | Text-only latest-prompt extraction, proof/idle/address gate, RFC 5952 normalization |
 | `guard/RotationOrchestrator.kt` | Fail-closed automatic hop (disconnect, fresh WARP identity, reconnect, verify) and proof-timeout gate |
-| `guard/GuardEngineActions.kt`, `guard/GuardService.kt` | Active-session/resume API checks, foreground SSE/status/resume, automatic-hop and one-tap repair workers, tunnel keeper and lane restart watchdog |
+| `guard/GuardEngineActions.kt`, `guard/GuardService.kt` | Active-session/resume API checks, foreground SSE/status/resume, automatic-hop and one-tap repair workers, tunnel keeper, lane restart watchdog and engine host watchdog |
 | `update/UpdateManifest.kt`, `update/UpdateClient.kt` | Strict release manifest validation, pinned GitHub fetch and bounded SHA-256-verified APK download |
 | `WorkbenchViewModel.kt` | Setup/guard/tunnel actions, update check/download/install handoff to the Android package installer via private FileProvider cache |
 
@@ -111,7 +111,12 @@ takes `lane.lock` and checks `/__zh/status` identity) after invalidating the
 old proof, with exponential backoff (30 s, 60 s, 120 s max) that resets after
 30 s of stable health. Once the restarted lane answers, the guard requests
 route verification for the current WARP tunnel address if the tunnel is up.
-Still planned: hot
+A separate engine host watchdog probes authenticated `/api/info`; only a
+confirmed `UNAVAILABLE` engine (not token rejection or an unexpected server
+on the port) asks Termux to run idempotent `serve.sh` with the per-install
+token, backing off 30 s → 60 s → 120 s → 240 s → 300 s max and resetting
+after 30 s of stable READY. `serve.sh` keeps its lock and fails closed on
+auth/version conflicts without killing any process. Still planned: hot
 swap without tearing down the TUN (WireGuard-Go's public `setState` tears the
 old tunnel down when the config changes; see roadmap).
 
@@ -221,6 +226,10 @@ IPv6 source in WARP mode).
 - Tunnel config import overrides app selectors to `com.termux` only, uses MTU
   1280, and is stored encrypted via Android Keystore.
 - `zh_lane` never logs request contents; status exposes counters only.
+- Simpler supervision: bounded lane and engine host watchdogs recover a
+  confirmed outage by re-running the idempotent launchers, never by scanning
+  for or killing processes; auth/version conflicts fail closed and stay
+  visible.
 - Guard stops rotating on account-wide / non-address walls; the UI states
   plainly when an address hop cannot help.
 - Guard ingestion is loopback-only and bounded; malformed event/prompt/active

@@ -161,3 +161,21 @@ All decisions return a human-readable reason so the UI can display it.
   only if the lane is in WARP mode and the tunnel is up with a valid expected
   IPv6, asks Termux to run `verify.sh` for that address. Until that fresh
   proof arrives the route remains unverified and parked on the guard card.
+
+## 10. Engine host keeper recovery
+
+- The guard probes authenticated `/api/info` every 15 s. Only
+  `EngineHealth.UNAVAILABLE` (connection failure) is recoverable; a token
+  rejection (`UNAUTHORIZED`) or an unexpected server/version on the port
+  (`INCOMPATIBLE`) is never auto-restarted because `serve.sh` itself fails
+  closed on exactly those conflicts and never kills the other process.
+- An unreachable engine must persist for a 15 s confirmation window before
+  the guard calls `TermuxRelay.startHost` with the per-install device token,
+  which runs `OPENCODE_SERVER_PASSWORD=<token> sh ~/.zh/serve.sh`. The host
+  launcher keeps its `flock`, verifies the pinned engine archive SHA-256 if
+  an install is needed, and exits without touching a healthy engine.
+- Attempts back off 30 s → 60 s → 120 s → 240 s → 300 s maximum and reset
+  only after 30 s of stable READY. A brief READY blip does not reset backoff;
+  switching to `UNAUTHORIZED`/`INCOMPATIBLE` clears the outage window.
+- The engine keeper never touches the tunnel, route proof, WARP identity,
+  spare pool, burn book or hop budget, and is independent of lane recovery.
